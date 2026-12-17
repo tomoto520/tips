@@ -1,0 +1,87 @@
+{
+  "generated_at_ms": 1797503262885,
+  "gpui_version": "0.3.0",
+  "ui_backend": "gpui 0.3.0 fallback (plain GPUI elements)",
+  "window": {
+    "platform": "linux-x11",
+    "raw_handle": "x11:0x2200001",
+    "borderless_requested": true,
+    "borderless_applied": true,
+    "always_on_top_requested": true,
+    "always_on_top_applied": true,
+    "initial_bounds": [
+      100.0,
+      100.0,
+      600.0,
+      640.0
+    ],
+    "chrome_error": null
+  },
+  "db": {
+    "path": "/tmp/tray-nodbus/data/tips.db",
+    "schema_version": 2,
+    "applied_migrations": [
+      {
+        "version": 1,
+        "name": "init"
+      },
+      {
+        "version": 2,
+        "name": "add_pinned"
+      }
+    ],
+    "newly_applied": [
+      {
+        "version": 1,
+        "name": "init"
+      },
+      {
+        "version": 2,
+        "name": "add_pinned"
+      }
+    ],
+    "journal_mode": "wal",
+    "foreign_keys": true,
+    "integrity_check": "ok",
+    "fts5_compiled": true,
+    "fts5_query": "snap*",
+    "fts5_hits": [
+      "Welcome to Tips"
+    ],
+    "note_count": 2,
+    "error": null
+  },
+  "i18n": {
+    "locale": "zh-CN",
+    "label": "简体中文",
+    "title": "Tips — M0 技术验证",
+    "subtitle": "无边框 · 置顶 · 边缘吸附 · 快捷键 · 托盘 · SQLite · i18n",
+    "missing_keys": []
+  },
+  "hotkey": {
+    "binding": "Ctrl+Alt+Space",
+    "registered": false,
+    "error": "disabled by --no-hotkey"
+  },
+  "tray": {
+    "backend": "tray-icon 0.28 ksni",
+    "initialized": false,
+    "error": "D-Bus connection error: Failed to connect to address `unix:path=/run/user/1000/bus`: No such file or directory (os error 2)"
+  },
+  "snap": {
+    "threshold_px": 12.0,
+    "screen_bounds": [
+      0.0,
+      0.0,
+      1364.0,
+      1024.0
+    ],
+    "peer_bounds": null,
+    "events": []
+  },
+  "hotkey_events": [],
+  "tray_events": 0,
+  "errors": [
+    "tray: D-Bus connection error: Failed to connect to address `unix:path=/run/user/1000/bus`: No such file or directory (os error 2)"
+  ]
+}

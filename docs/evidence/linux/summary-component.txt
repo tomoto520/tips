@@ -1,0 +1,18 @@
+[PASS] build (tips-app) — cargo build succeeded
+[PASS] core unit tests (snap/sqlite/i18n) — test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.30s
+[PASS] borderless window — _MOTIF_WM_HINTS decorations=0, _NET_FRAME_EXTENTS=0,0,0,0
+[PASS] always-on-top window — _NET_WM_STATE contains _NET_WM_STATE_ABOVE (set by WM)
+[PASS] initial window placement — main at 100,100 size 600x640
+[PASS] peer window placement — peer at 760,220 size 300x220
+[PASS] always-on-top stacking — after activating peer, main is still above peer in _NET_CLIENT_LIST_STACKING
+[PASS] snap: screen left/top — move(5,7) -> actual(0,0) expected(0,0), snap events +1
+[PASS] snap: screen right/bottom — move(763,379) -> actual(764,384) expected(764,384), snap events +1
+[PASS] snap: outside threshold — move(300,300) -> actual(300,300) expected(300,300), snap events +0
+[PASS] snap: peer right/top edge — move(1066,225) -> actual(1060,220) expected(1060,220), snap events +1
+[PASS] snap: peer left adjacency — move(154,120) -> actual(160,120) expected(160,120), snap events +1
+[PASS] global hotkey (Ctrl+Alt+Space) — xdotool key triggered event (0 -> 1)
+[PASS] tray icon (ksni D-Bus) — StatusNotifierItem registered with org.kde.StatusNotifierWatcher (1 reference(s)); host: started gtk-sni-tray-standalone --watcher (pid 74720)
+[PASS] SQLite init + migration + WAL + FTS5 — schema v2, newly applied [1,2], journal=wal, FTS5 hit 'Welcome to Tips'
+[PASS] i18n skeleton (zh-CN active) — locale=zh-CN title=Tips — M0 技术验证, no missing keys
+[PASS] SQLite reopen (idempotent migrations) — newly_applied=[] on second open, schema v2 preserved
+[PASS] i18n runtime locale (en) — locale=en title=Tips — M0 Tech Spike

@@ -1,0 +1,19 @@
+=== x86_64-pc-windows-gnu fallback-ui check ===
+    Checking tips-app v0.1.0 (/workspace/tips-xlasy090/crates/app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.36s
+
+=== x86_64-pc-windows-gnu default (gpui-component) check ===
+    Checking unicode-width v0.2.3
+    Checking gpui_platform v0.3.0
+    Checking global-hotkey v0.11.0
+    Checking env_logger v0.11.13
+    Checking tray-icon v0.28.0
+    Checking tips-core v0.1.0 (/workspace/tips-xlasy090/crates/core)
+    Checking tips-app v0.1.0 (/workspace/tips-xlasy090/crates/app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4m 09s
+
+=== aarch64-apple-darwin check (blocked: no Darwin C compiler/SDK) ===
+  cargo:warning=cc: error: unrecognized command-line option '-arch'
+  cargo:warning=cc: error: unrecognized command-line option '-mmacosx-version-min=11.0'
+  error occurred in cc-rs: command did not execute successfully (status code exit status: 1): "cc" "-O0" "-ffunction-sections" "-fdata-sections" "-fPIC" "-g" "-gdwarf-2" "-fno-omit-frame-pointer" "-arch" "arm64" "-mmacosx-version-min=11.0" "-w" "-DSQLITE_CORE" "-DSQLITE_DEFAULT_FOREIGN_KEYS=1" "-DSQLITE_ENABLE_API_ARMOR" "-DSQLITE_ENABLE_COLUMN_METADATA" "-DSQLITE_ENABLE_DBSTAT_VTAB" "-DSQLITE_ENABLE_FTS3" "-DSQLITE_ENABLE_FTS3_PARENTHESIS" "-DSQLITE_ENABLE_FTS5" "-DSQLITE_ENABLE_JSON1" "-DSQLITE_ENABLE_LOAD_EXTENSION=1" "-DSQLITE_ENABLE_RTREE" "-DSQLITE_ENABLE_STAT4" "-DSQLITE_SOUNDEX" "-DSQLITE_THREADSAFE=1" "-DSQLITE_USE_URI" "-DHAVE_USLEEP=1" "-DHAVE_ISNAN" "-D_POSIX_THREAD_SAFE_FUNCTIONS" "-DHAVE_LOCALTIME_R" "-o" "/workspace/tips-xlasy090/target/aarch64-apple-darwin/debug/build/libsqlite3-sys/3ffd4a8f1437eff0/out/8017ddc1302f104c-sqlite3.o" "-c" "sqlite3/sqlite3.c"
+exit=101

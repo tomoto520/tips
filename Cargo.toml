@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.100"
+
+[workspace.dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland"] }
+gpui-component = "=1.0.0"
+tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"] }
+global-hotkey = "=0.11.0"
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+raw-window-handle = "0.6"
+x11rb = "0.13"
+
+[profile.dev]
+debug = 1

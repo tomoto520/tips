@@ -1,0 +1,10 @@
+date: 2026-12-17T10:51:33Z
+DISPLAY=:99
+kernel: Linux team-7-mtjwm 6.18.5 #1 SMP Wed Jan 28 20:01:07 UTC 2026 x86_64 GNU/Linux
+rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo: cargo 1.100.1 (3acc79c0c 2026-11-05)
+WM: Name: Xfwm4 Class: xfwm4 PID: 339 Window manager's "showing the desktop" mode: N/A 
+screen: 1364x1024
+DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus-r9rzsRsREL,guid=7cf335d780349ed0104217636b239a95 (source: proc/339)
+tray host: started gtk-sni-tray-standalone --watcher (pid 74720)
+MAIN=0x2400006 PEER=0x02400001
