@@ -1,0 +1,48 @@
+[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+   [1m[94m--> [0mcrates/core/src/db.rs:508:13
+    [1m[94m|[0m
+[1m[94m508[0m [1m[94m|[0m         let mut db = Database::open(&path).unwrap();
+    [1m[94m|[0m             [1m[94m----[0m[1m[33m^^[0m
+    [1m[94m|[0m             [1m[94m|[0m
+    [1m[94m|[0m             [1m[94mhelp: remove this `mut`[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m: `tips-core` (lib test) generated 1 warning (run `cargo fix --lib -p tips-core --tests` to apply 1 suggestion)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 3.21s
+[1m[92m     Running[0m unittests src/lib.rs (target/debug/build/tips-core/6f3f0b1939c8116d/out/tips_core-6f3f0b1939c8116d)
+
+running 24 tests
+test db::tests::fts5_search_and_triggers_stay_in_sync ... ok
+test db::tests::failed_migration_keeps_previous_version ... ok
+test db::tests::fresh_database_applies_all_migrations_and_enables_wal ... ok
+test db::tests::migrations_are_idempotent_on_reopen ... ok
+test db::tests::settings_roundtrip_and_overwrite ... ok
+test db::tests::todos_crud_and_ordering ... ok
+test db::tests::incremental_upgrade_from_v1_to_v2 ... ok
+test i18n::tests::catalogs_have_key_parity ... ok
+test i18n::tests::falls_back_to_english_then_key ... ok
+test db::tests::notes_update_delete_and_autosave_roundtrip ... ok
+test i18n::tests::parses_locale_aliases ... ok
+test i18n::tests::interpolates_placeholders ... ok
+test snap::tests::aligns_edges_with_other_window ... ok
+test i18n::tests::translates_and_switches_locale_at_runtime ... ok
+test snap::tests::combines_screen_and_window_snap_on_different_axes ... ok
+test snap::tests::leaves_window_untouched_outside_threshold ... ok
+test snap::tests::negative_threshold_disables_snapping ... ok
+test snap::tests::picks_nearest_target_when_multiple_are_in_range ... ok
+test snap::tests::snaps_adjacent_to_other_window_edges ... ok
+test snap::tests::snaps_to_screen_left_and_top_within_threshold ... ok
+test snap::tests::snaps_to_screen_right_and_bottom ... ok
+test snap::tests::threshold_boundary_is_inclusive ... ok
+test db::tests::rollback_scripts_revert_schema ... ok
+test db::tests::upgrade_from_v2_to_v3_preserves_notes ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+[1m[92m   Doc-tests[0m tips_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

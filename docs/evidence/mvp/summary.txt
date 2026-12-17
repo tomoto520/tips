@@ -1,0 +1,18 @@
+[PASS] build — --no-build (using existing /workspace/tips-xlasy090/target/debug/tips-app)
+[PASS] core tests (SQLite migrations/CRUD/settings, snap, i18n) — test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+[PASS] app tests (hotkey binding, image markdown helpers) — test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+[PASS] notes: create + edit + autosave — note id=3 persisted with title/body after debounce
+[PASS] notes: select from list + edit existing — note id=1 updated from list selection
+[PASS] notes: switch back to note via list — subsequent edit routed to note id=3
+[PASS] markdown preview mode — switched to preview without error (screenshot 02-markdown-preview.png)
+[PASS] image insert (copy + markdown) — copied 1 file(s) to data/images and appended markdown
+[PASS] todos: create two items — 2 todos persisted
+[PASS] todos: check completed — todo id=2 completed=1
+[PASS] todos: delete — todo id=1 removed; remaining 2:1
+[PASS] i18n: switch to English — settings language=en, report i18n.locale=en
+[PASS] theme: switch to dark — settings theme=dark, report theme=dark
+[PASS] hotkey: rebind via settings — binding Ctrl+Alt+K persisted and registered
+[PASS] hotkey: new binding triggers event — Ctrl+Alt+K event count 0 -> 1
+[PASS] notes: delete selected — note id=3 removed; 2 notes remain
+[PASS] startup recovery (notes/todos/settings/theme/hotkey) — theme=dark locale=en hotkey=Ctrl+Alt+K registered, schema v3 newly_applied=[], todo 2:1 restored
+[PASS] hotkey restored after restart — persisted binding Ctrl+Alt+K triggered (0 -> 1)

@@ -92,7 +92,7 @@ tips-app [options]
 | W7 | 窗口边缘吸附 | 启用 `--peer-window`，把主窗口拖到 peer 窗口上下左右相邻/对齐位置 | 主窗口贴到 peer 边缘（`target_window=0`）；peer 窗口本身不吸附 |
 | W8 | 全局快捷键 | 让主窗口失焦，按 `Ctrl+Alt+Space` | `report.hotkey_events` 计数增加、日志出现 `global hotkey pressed`；重复注册冲突时 `hotkey.error` 保留原始系统错误 |
 | W9 | 托盘（Shell_NotifyIcon） | 查看通知区域图标、tooltip、右键菜单，点击 Show/Quit | 图标与 tooltip 正常显示；菜单项显示当前语言；Show 激活窗口，Quit 退出进程且无残留 |
-| W10 | SQLite | 检查 `report.db`，再次启动应用 | 首次 `newly_applied=[1,2]`，重启后为空；`journal_mode=wal`、`fts5_compiled=true`；数据库位于 `%APPDATA%\tips\tips.db` |
+| W10 | SQLite | 检查 `report.db`，再次启动应用 | 首次 `newly_applied=[1,2,3]`，重启后为空；`journal_mode=wal`、`fts5_compiled=true`；数据库位于 `%APPDATA%\tips\tips.db` |
 | W11 | i18n | 分别以 `--locale zh-CN` / `--locale en` 启动 | 界面与托盘菜单文本切换；`missing_keys=[]` |
 | W12 | gpui-component 与回退 | 分别用默认 feature 与 `--no-default-features --features fallback-ui` 构建运行 | 两条路径均可显示窗口；默认路径下 `Textarea` 输入、Markdown 预览与主题正常 |
 | W13 | 中文输入法（IME） | 在 Textarea 中切换微软拼音输入中文 | 候选框正常、提交文本正确（GPUI Windows IME 需实测） |
@@ -139,3 +139,18 @@ tips-app [options]
 - **GPUI 0.3.0 为 pre-1.0**：`Window::window_handle()` 固有方法会遮蔽
   `raw_window_handle::HasWindowHandle::window_handle()`，代码中使用 UFCS 显式调用 trait 方法。
 - 我们不在 M0 中实现完整业务功能/打包签名；以上脚本只覆盖构建、运行与验证报告生成。
+
+## 7. MVP 新增功能的真机验证项（Windows / macOS）
+
+MVP 在 Linux/X11 上已实测通过（见 `docs/MVP-VERIFICATION.md`）。Windows/macOS 真机除上述
+清单外，还需补验以下 MVP 功能（Windows 目标的 `cargo check` 已通过默认与 fallback 两条路径）：
+
+| # | 验证项 | 操作步骤 | 通过标准 |
+|---|--------|----------|----------|
+| P1 | 窄窗主界面（380x680） | 启动应用，观察笔记/待办/设置三个页签 | 卡片式列表、圆角、阴影、深浅主题正常；窗口可缩放且最小 320x480；置顶与吸附不回退 |
+| P2 | 笔记 CRUD + 自动保存 | 新建、输入标题/正文、切换笔记、删除 | 输入停顿约 450ms 后写入 SQLite；切换/失焦立即保存；删除后选中下一条或空状态 |
+| P3 | 待办 CRUD | 添加（回车或按钮）、勾选完成、删除 | 完成项置底并带删除线；重启后勾选状态恢复 |
+| P4 | 中英文切换 | 顶部语言按钮与设置页切换 | 界面与占位符即时切换；`settings.language` 持久化；重启恢复 |
+| P5 | Markdown 预览 + 图片插入 | 预览模式渲染标题/列表/粗体；插入本地 PNG/JPG/GIF/WebP | 图片复制到 `<数据目录>/images/` 并以 `![alt](images/...)` 插入；非图片/缺失路径给出错误提示且不关闭弹窗；Windows 路径分隔符与盘符需实测 |
+| P6 | 设置页（主题/快捷键） | 切换浅色/深色；修改全局快捷键并应用；输入非法组合 | 主题即时切换且重启恢复；快捷键先解绑旧值再注册新值，冲突/非法时保留旧值并显示原始错误；`settings.hotkey` 持久化 |
+| P7 | 本地图片路径解析 | 在 Windows/macOS 上用绝对路径插入图片并在预览中显示 | 相对路径 `images/...` 基于应用数据目录正确解析（macOS 需确认 `~/Library/Application Support/tips/images`） |

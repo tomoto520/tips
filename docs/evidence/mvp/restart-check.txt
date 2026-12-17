@@ -1,0 +1,2 @@
+true
+{"theme": "dark", "locale": "en", "hotkey": {"binding": "Ctrl+Alt+K", "registered": true, "error": null}, "db": {"schema_version": 3, "newly_applied": [], "note_count": 2}}

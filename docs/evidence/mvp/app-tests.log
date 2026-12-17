@@ -1,0 +1,11 @@
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 1m 43s
+[1m[92m     Running[0m unittests src/main.rs (target/debug/build/tips-app/79017c1b250d6292/out/tips_app-79017c1b250d6292)
+
+running 4 tests
+test view::tests::builds_image_filename_and_markdown ... ok
+test view::tests::note_summary_collapses_whitespace_and_truncates ... ok
+test hotkey::tests::parses_and_canonicalizes_bindings ... ok
+test view::tests::validates_supported_image_extensions ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

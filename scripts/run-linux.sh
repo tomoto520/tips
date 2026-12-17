@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Run the Tips M0 shell on Linux/X11 (or under Xvfb).
+# Run the Tips MVP app on Linux/X11 (or under Xvfb).
 #
 # Usage:
 #   scripts/run-linux.sh [extra tips-app args...]
 #
 # Environment:
 #   DISPLAY            X display to use (default :0; Xvfb suggested in CI)
-#   TIPS_DATA_DIR      SQLite data directory (default ./m0-output/run/data)
-#   TIPS_REPORT        JSON report path (default ./m0-output/run/report.json)
+#   TIPS_DATA_DIR      SQLite data directory (default ./mvp-output/run/data)
+#   TIPS_REPORT        JSON report path (default ./mvp-output/run/report.json)
 #   TIPS_CARGO_FLAGS   Extra flags for cargo build, e.g.
 #                      "--no-default-features --features fallback-ui"
 #   TIPS_NO_BUILD=1    Skip cargo build and use target/debug/tips-app as-is
@@ -21,8 +21,8 @@ if [[ -f "$HOME/.cargo/env" ]]; then
   source "$HOME/.cargo/env"
 fi
 
-DATA_DIR="${TIPS_DATA_DIR:-$ROOT/m0-output/run/data}"
-REPORT="${TIPS_REPORT:-$ROOT/m0-output/run/report.json}"
+DATA_DIR="${TIPS_DATA_DIR:-$ROOT/mvp-output/run/data}"
+REPORT="${TIPS_REPORT:-$ROOT/mvp-output/run/report.json}"
 DISPLAY="${DISPLAY:-:0}"
 # shellcheck disable=SC2206
 CARGO_FLAGS=(${TIPS_CARGO_FLAGS:-})

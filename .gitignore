@@ -4,3 +4,4 @@
 *.db-wal
 *.db-shm
 /m0-output/
+/mvp-output/

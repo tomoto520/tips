@@ -1,0 +1,21 @@
+[2026-12-17T12:44:11Z INFO  tips_app] SQLite ready: /workspace/tips-xlasy090/mvp-output/linux/data/tips.db schema v3 journal=wal fts5_compiled=true newly_applied=[]
+[2026-12-17T12:44:12Z INFO  gpui_platform_linux::linux::x11::client] XInput version: 2.4, gesture support: true
+[2026-12-17T12:44:12Z ERROR gpui_platform_linux::linux::x11::client] Found no xinput mouse pointers.
+[2026-12-17T12:44:12Z INFO  gpui_platform_linux::linux::x11::client] x11: compositor present: true, gtk_frame_extents_supported: true
+[2026-12-17T12:44:12Z INFO  gpui_platform_linux::linux::x11::client] Using scale factor from Xft.dpi: 1
+[2026-12-17T12:44:12Z WARN  gpui::text_system] failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+[2026-12-17T12:44:12Z INFO  tips_app] global hotkey registered: Ctrl+Alt+K (id=589853)
+[2026-12-17T12:44:12Z INFO  gpui_platform_linux::linux::platform] activate is not implemented on Linux, ignoring the call
+[2026-12-17T12:44:12Z INFO  gpui_platform_linux::linux::x11::window] Using Visual { id: 77, colormap: 0, depth: 32 }
+[2026-12-17T12:44:12Z INFO  gpui_platform_linux::linux::x11::window] Creating colormap 31457282
+[2026-12-17T12:44:12Z INFO  gpui_renderer_wgpu::wgpu_context] Found 2 GPU adapter(s):
+[2026-12-17T12:44:12Z INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 19.1.7, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[2026-12-17T12:44:12Z INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 19.1.7, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[2026-12-17T12:44:12Z INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 19.1.7, 256 bits) (Vulkan)...
+[2026-12-17T12:44:12Z INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 19.1.7, 256 bits) (Vulkan)
+[2026-12-17T12:44:12Z INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 19.1.7, 256 bits)" (Vulkan)
+[2026-12-17T12:44:12Z INFO  tips_app::view] window chrome applied: platform=linux-x11 handle=Some("x11:0x1e00001") borderless=true topmost=true
+[2026-12-17T12:44:12Z INFO  tips_app::view] main window opened: bounds=Bounds { origin: Point { x: 100px, y: 100px }, size: Size { 380px × 680px } } report=Some("/workspace/tips-xlasy090/mvp-output/linux/report-restart.json")
+[2026-12-17T12:44:12Z INFO  tips_app::view] startup restored: 2 note(s), 1 todo(s), selected=Some(2)
+[2026-12-17T12:44:12Z INFO  gpui_platform_linux::linux::x11::client] Refreshing every 16ms
+[2026-12-17T12:44:15Z INFO  tips_app::view] global hotkey pressed (count=1)

@@ -34,6 +34,8 @@ const TRAY_BACKEND: &str = "tray-icon 0.28 ksni";
 struct Args {
     data_dir: PathBuf,
     locale: Locale,
+    locale_explicit: bool,
+    theme: Option<String>,
     report: Option<PathBuf>,
     peer_window: bool,
     snap_threshold: f64,
@@ -48,14 +50,25 @@ impl Default for Args {
         Self {
             data_dir: default_data_dir(),
             locale: Locale::default(),
+            locale_explicit: false,
+            theme: None,
             report: None,
             peer_window: false,
             snap_threshold: 12.0,
-            main_bounds: Rect::new(100.0, 100.0, 600.0, 640.0),
+            // MVP compact layout: narrow always-on-top window (320–420 wide).
+            main_bounds: Rect::new(100.0, 100.0, 380.0, 680.0),
             peer_bounds: Rect::new(760.0, 220.0, 300.0, 220.0),
             no_tray: false,
             no_hotkey: false,
         }
+    }
+}
+
+fn normalize_theme(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "light" => Some("light"),
+        "dark" => Some("dark"),
+        _ => None,
     }
 }
 
@@ -125,6 +138,14 @@ fn parse_args() -> Result<Args, String> {
             "--locale" => {
                 let value = iter.next().ok_or("--locale requires a value")?;
                 args.locale = Locale::from_str(&value)?;
+                args.locale_explicit = true;
+            }
+            "--theme" => {
+                let value = iter.next().ok_or("--theme requires a value")?;
+                let normalized = normalize_theme(&value).ok_or_else(|| {
+                    format!("invalid --theme `{value}` (expected light or dark)")
+                })?;
+                args.theme = Some(normalized.to_string());
             }
             "--report" => {
                 let value = iter.next().ok_or("--report requires a path")?;
@@ -153,11 +174,12 @@ fn parse_args() -> Result<Args, String> {
                      \n\
                      Options:\n\
                        --data-dir <DIR>          SQLite data directory (default: XDG data dir)\n\
-                       --locale <zh-CN|en>       UI language (default: zh-CN)\n\
-                       --report <FILE>           Write JSON M0 verification report\n\
+                       --locale <zh-CN|en>       UI language (default: saved setting or zh-CN)\n\
+                       --theme <light|dark>      UI theme (default: saved setting or light)\n\
+                       --report <FILE>           Write JSON verification report\n\
                        --peer-window             Open a second window as a snapping target\n\
                        --snap-threshold <PX>     Edge snap threshold in logical px (default: 12)\n\
-                       --main-bounds <x,y,w,h>   Main window bounds (default: 100,100,600,640)\n\
+                       --main-bounds <x,y,w,h>   Main window bounds (default: 100,100,380,680)\n\
                        --peer-bounds <x,y,w,h>   Peer window bounds (default: 760,220,300,220)\n\
                        --no-tray                 Skip tray initialization\n\
                        --no-hotkey               Skip global hotkey registration"
@@ -170,7 +192,7 @@ fn parse_args() -> Result<Args, String> {
     Ok(args)
 }
 
-fn init_database(db_path: &std::path::Path) -> Result<DbReport> {
+fn init_database(db_path: &std::path::Path) -> Result<(Database, DbReport)> {
     let (db, newly_applied) = Database::open_with_applied(db_path)
         .with_context(|| format!("opening database {}", db_path.display()))?;
     let existing = db.list_notes().context("listing notes")?;
@@ -197,7 +219,7 @@ fn init_database(db_path: &std::path::Path) -> Result<DbReport> {
         .map(|note| note.title)
         .collect();
 
-    Ok(DbReport {
+    let report = DbReport {
         path: db_path.display().to_string(),
         schema_version: db.schema_version().context("reading schema version")?,
         applied_migrations: db.applied_migrations().context("reading migrations")?,
@@ -210,7 +232,8 @@ fn init_database(db_path: &std::path::Path) -> Result<DbReport> {
         fts5_hits: hits,
         note_count: notes.len(),
         error: None,
-    })
+    };
+    Ok((db, report))
 }
 
 struct PeerView {
@@ -295,32 +318,72 @@ fn main() {
         }
     };
 
-    let i18n = I18n::new(args.locale);
     let mut report = Report::new(UI_BACKEND);
-    report.i18n = view::i18n_report(&i18n);
     report.gpui_version = "0.3.0".to_string();
 
     let db_path = args.data_dir.join("tips.db");
-    match init_database(&db_path) {
-        Ok(db_report) => {
-            log::info!(
-                "SQLite ready: {} schema v{} journal={} fts5_compiled={} newly_applied={:?}",
-                db_report.path,
-                db_report.schema_version,
-                db_report.journal_mode,
-                db_report.fts5_compiled,
-                db_report.newly_applied
-            );
-            report.db = db_report;
-        }
+    let (db, db_report, db_error) = match init_database(&db_path) {
+        Ok((db, db_report)) => (db, db_report, None),
         Err(err) => {
             let message = format!("{err:#}");
             log::error!("SQLite initialization failed: {message}");
-            report.db.path = db_path.display().to_string();
-            report.db.error = Some(message.clone());
             report.errors.push(format!("sqlite: {message}"));
+            let fallback = match Database::open_in_memory() {
+                Ok(db) => db,
+                Err(mem_err) => {
+                    eprintln!(
+                        "fatal: SQLite unavailable ({message}) and in-memory fallback failed: {mem_err:#}"
+                    );
+                    std::process::exit(1);
+                }
+            };
+            let mut db_report = DbReport::default();
+            db_report.path = db_path.display().to_string();
+            db_report.error = Some(message);
+            (fallback, db_report, Some(()))
         }
+    };
+    if db_error.is_none() {
+        log::info!(
+            "SQLite ready: {} schema v{} journal={} fts5_compiled={} newly_applied={:?}",
+            db_report.path,
+            db_report.schema_version,
+            db_report.journal_mode,
+            db_report.fts5_compiled,
+            db_report.newly_applied
+        );
     }
+    report.db = db_report;
+
+    // Persisted settings (written by the Settings tab / language toggle) are
+    // restored on startup; explicit CLI flags always win.
+    let stored_language = db.get_setting("language").ok().flatten();
+    let stored_theme = db.get_setting("theme").ok().flatten();
+    let stored_hotkey = db.get_setting("hotkey").ok().flatten();
+    let effective_locale = if args.locale_explicit {
+        args.locale
+    } else {
+        stored_language
+            .as_deref()
+            .and_then(|value| value.parse::<Locale>().ok())
+            .unwrap_or(args.locale)
+    };
+    let effective_theme = args
+        .theme
+        .as_deref()
+        .and_then(normalize_theme)
+        .or_else(|| stored_theme.as_deref().and_then(normalize_theme))
+        .unwrap_or("light")
+        .to_string();
+    let hotkey_binding = stored_hotkey
+        .as_deref()
+        .map(hotkey::canonical_binding)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| hotkey::DEFAULT_BINDING.to_string());
+
+    let i18n = I18n::new(effective_locale);
+    report.i18n = view::i18n_report(&i18n);
+    report.theme = effective_theme.clone();
     report.write(args.report.as_deref());
 
     let app = gpui_platform::application();
@@ -328,6 +391,12 @@ fn main() {
         #[cfg(feature = "gpui-component-ui")]
         {
             gpui_component::init(cx);
+            let mode = if effective_theme == "dark" {
+                gpui_component::ThemeMode::Dark
+            } else {
+                gpui_component::ThemeMode::Light
+            };
+            gpui_component::Theme::change(mode, None, cx);
             // Use an installed CJK-capable sans family when available; keeps
             // the component theme deterministic across minimal Linux images.
             #[cfg(target_os = "linux")]
@@ -386,23 +455,24 @@ fn main() {
             (
                 None,
                 HotkeyReport {
-                    binding: hotkey::DEFAULT_BINDING.to_string(),
+                    binding: hotkey_binding.clone(),
                     registered: false,
                     error: Some("disabled by --no-hotkey".to_string()),
                 },
             )
         } else {
-            match HotkeyRegistration::register_default() {
+            match HotkeyRegistration::register(&hotkey_binding) {
                 Ok(reg) => {
+                    let binding = reg.binding().to_string();
                     log::info!(
                         "global hotkey registered: {} (id={})",
-                        hotkey::DEFAULT_BINDING,
+                        binding,
                         reg.hotkey_id()
                     );
                     (
                         Some(reg),
                         HotkeyReport {
-                            binding: hotkey::DEFAULT_BINDING.to_string(),
+                            binding,
                             registered: true,
                             error: None,
                         },
@@ -413,7 +483,7 @@ fn main() {
                     (
                         None,
                         HotkeyReport {
-                            binding: hotkey::DEFAULT_BINDING.to_string(),
+                            binding: hotkey_binding.clone(),
                             registered: false,
                             error: Some(err),
                         },
@@ -478,7 +548,7 @@ fn main() {
             show: true,
             is_movable: true,
             is_resizable: true,
-            window_min_size: Some(size(px(360.), px(320.))),
+            window_min_size: Some(size(px(320.), px(480.))),
             ..Default::default()
         };
 
@@ -487,6 +557,9 @@ fn main() {
         let report_path = args.report.clone();
         let initial_report = report.clone();
         let requested_origin = (args.main_bounds.x, args.main_bounds.y);
+        let data_dir = args.data_dir.clone();
+        let initial_theme = effective_theme.clone();
+        let initial_hotkey_binding = hotkey_binding.clone();
 
         cx.open_window(main_options, move |window, cx| {
             let view = cx.new(|cx| {
@@ -497,7 +570,11 @@ fn main() {
                     initial_report,
                     report_path,
                     hotkey_reg,
+                    initial_hotkey_binding,
                     tray_handle,
+                    db,
+                    data_dir,
+                    initial_theme,
                     peer_bounds,
                     snap_threshold,
                     requested_origin,

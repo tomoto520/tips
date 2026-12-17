@@ -1,5 +1,9 @@
 # Tips M0 技术验证记录（Linux 实测）
 
+> 更新（MVP）：schema 已升级到 v3（`todos` + `settings`），主窗口默认尺寸调整为 380x680；
+> `scripts/verify-linux.sh` 已同步这些期望，当前构建仍为 **18 PASS / 0 FAIL**。本文件下方保留的
+> M0 原始记录（v2 / 600x640 等）为 M0 时点值；MVP 的验证与测试记录见 `docs/MVP-VERIFICATION.md`。
+
 - 验证日期：2026-12-17（容器时间 UTC）
 - 代码状态：未 commit / 未 push，全部改动保留在工作区
 - 验证脚本：`scripts/verify-linux.sh`

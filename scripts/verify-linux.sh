@@ -253,10 +253,10 @@ fi
 # --- Initial placement -----------------------------------------------------
 read -r MX MY <<< "$(xwin_xy "$MAIN")"
 read -r MW MH <<< "$(xwin_wh "$MAIN")"
-if [[ "$MX" == "100" && "$MY" == "100" && "$MW" == "600" && "$MH" == "640" ]]; then
+if [[ "$MX" == "100" && "$MY" == "100" && "$MW" == "380" && "$MH" == "680" ]]; then
   record "initial window placement" PASS "main at ${MX},${MY} size ${MW}x${MH}"
 else
-  record "initial window placement" FAIL "main at ${MX},${MY} size ${MW}x${MH} (expected 100,100 600x640)"
+  record "initial window placement" FAIL "main at ${MX},${MY} size ${MW}x${MH} (expected 100,100 380x680)"
 fi
 if [[ -n "$PEER" ]]; then
   read -r PX PY <<< "$(xwin_xy "$PEER")"
@@ -312,10 +312,10 @@ move_case() { # label x y expected_x expected_y expect_new_event(1/0)
 }
 
 move_case "snap: screen left/top"        5    7    0    0    1
-move_case "snap: screen right/bottom"    763  379  764  384  1
+move_case "snap: screen right/bottom"    990  350  984  344  1
 move_case "snap: outside threshold"      300  300  300  300  0
 move_case "snap: peer right/top edge"    1066 225  1060 220  1
-move_case "snap: peer left adjacency"    154  120  160  120  1
+move_case "snap: peer left adjacency"    374  120  380  120  1
 cp "$REPORT" "$OUT/report-after-snap.json"
 
 # --- Global hotkey ---------------------------------------------------------
@@ -364,12 +364,12 @@ import json, sys
 d = json.load(open(sys.argv[1]))["db"]
 ok = (
     d["error"] is None
-    and d["schema_version"] == 2
+    and d["schema_version"] == 3
     and d["journal_mode"].lower() == "wal"
     and d["foreign_keys"] is True
     and d["integrity_check"] == "ok"
     and d["fts5_compiled"] is True
-    and [m["version"] for m in d["newly_applied"]] == [1, 2]
+    and [m["version"] for m in d["newly_applied"]] == [1, 2, 3]
     and "Welcome to Tips" in d["fts5_hits"]
     and d["note_count"] >= 2
 )
@@ -377,7 +377,7 @@ print("true" if ok else "false")
 PY
 )"
 if [[ "$DB_OK" == "true" ]]; then
-  record "SQLite init + migration + WAL + FTS5" PASS "schema v2, newly applied [1,2], journal=wal, FTS5 hit 'Welcome to Tips'"
+  record "SQLite init + migration + WAL + FTS5" PASS "schema v3, newly applied [1,2,3], journal=wal, FTS5 hit 'Welcome to Tips'"
 else
   record "SQLite init + migration + WAL + FTS5" FAIL "see report.json db section: $(jget "$REPORT" db.error)"
 fi
@@ -432,7 +432,7 @@ db = d["db"]
 i18n = d["i18n"]
 ok = (
     db["newly_applied"] == []
-    and db["schema_version"] == 2
+    and db["schema_version"] == 3
     and db["note_count"] >= 2
     and i18n["locale"] == "en"
     and "Tech Spike" in i18n["title"]
@@ -442,7 +442,7 @@ print("true" if ok else "false")
 PY
 )"
   if [[ "$EN_OK" == "true" ]]; then
-    record "SQLite reopen (idempotent migrations)" PASS "newly_applied=[] on second open, schema v2 preserved"
+    record "SQLite reopen (idempotent migrations)" PASS "newly_applied=[] on second open, schema v3 preserved"
     record "i18n runtime locale (en)" PASS "locale=en title=$(jget "$REPORT_EN" i18n.title)"
   else
     record "SQLite reopen + i18n en" FAIL "see $REPORT_EN"

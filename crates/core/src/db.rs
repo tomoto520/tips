@@ -31,6 +31,12 @@ pub const MIGRATIONS: &[Migration] = &[
         up: include_str!("../migrations/0002_add_pinned.sql"),
         down: include_str!("../migrations/0002_add_pinned.down.sql"),
     },
+    Migration {
+        version: 3,
+        name: "add_todos_and_settings",
+        up: include_str!("../migrations/0003_add_todos_and_settings.sql"),
+        down: include_str!("../migrations/0003_add_todos_and_settings.down.sql"),
+    },
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +51,13 @@ pub struct Note {
     pub title: String,
     pub body: String,
     pub pinned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Todo {
+    pub id: i64,
+    pub title: String,
+    pub completed: bool,
 }
 
 pub struct Database {
@@ -271,6 +284,109 @@ impl Database {
         Ok(self.conn.last_insert_rowid())
     }
 
+    pub fn get_note(&self, id: i64) -> Result<Option<Note>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, title, body, pinned FROM notes WHERE id = ?1")?;
+        let mut rows = stmt.query_map(params![id], |row| {
+            Ok(Note {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                body: row.get(2)?,
+                pinned: row.get::<_, i64>(3)? != 0,
+            })
+        })?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Update a note's title/body and bump `updated_at`. FTS triggers keep
+    /// `notes_fts` in sync automatically.
+    pub fn update_note(&self, id: i64, title: &str, body: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE notes
+             SET title = ?1, body = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ?3",
+            params![title, body, id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_note(&self, id: i64) -> Result<bool> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM notes WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn create_todo(&self, title: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO todos (title) VALUES (?1)",
+            params![title],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn list_todos(&self) -> Result<Vec<Todo>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, completed FROM todos
+             ORDER BY completed ASC, id DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(Todo {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                completed: row.get::<_, i64>(2)? != 0,
+            })
+        })?;
+        let mut todos = Vec::new();
+        for row in rows {
+            todos.push(row?);
+        }
+        Ok(todos)
+    }
+
+    pub fn set_todo_completed(&self, id: i64, completed: bool) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE todos
+             SET completed = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ?2",
+            params![completed as i64, id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_todo(&self, id: i64) -> Result<bool> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM todos WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT value FROM settings WHERE key = ?1")?;
+        let mut rows = stmt.query_map(params![key], |row| row.get::<_, String>(0))?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET
+                 value = excluded.value,
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     pub fn list_notes(&self) -> Result<Vec<Note>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, body, pinned FROM notes
@@ -332,7 +448,7 @@ mod tests {
         let path = dir.path().join("tips.db");
         let db = Database::open(&path).unwrap();
 
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(db.schema_version().unwrap(), 3);
         assert_eq!(
             db.applied_migrations().unwrap(),
             vec![
@@ -343,6 +459,10 @@ mod tests {
                 AppliedMigration {
                     version: 2,
                     name: "add_pinned".into()
+                },
+                AppliedMigration {
+                    version: 3,
+                    name: "add_todos_and_settings".into()
                 },
             ]
         );
@@ -358,11 +478,11 @@ mod tests {
         let path = dir.path().join("tips.db");
         {
             let db = Database::open(&path).unwrap();
-            assert_eq!(db.schema_version().unwrap(), 2);
+            assert_eq!(db.schema_version().unwrap(), 3);
         }
         let mut db = Database::open(&path).unwrap();
         assert!(db.migrate().unwrap().is_empty());
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(db.schema_version().unwrap(), 3);
     }
 
     #[test]
@@ -372,7 +492,7 @@ mod tests {
         {
             let mut db = Database::open(&path).unwrap();
             // Build a v0 database by rolling back everything, then move to v1.
-            assert_eq!(db.rollback_to(0).unwrap(), vec![2, 1]);
+            assert_eq!(db.rollback_to(0).unwrap(), vec![3, 2, 1]);
             assert_eq!(db.schema_version().unwrap(), 0);
             db.migrate_to(1).unwrap();
             assert_eq!(db.schema_version().unwrap(), 1);
@@ -386,7 +506,7 @@ mod tests {
         }
 
         let mut db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(db.schema_version().unwrap(), 3);
         let notes = db.list_notes().unwrap();
         assert_eq!(notes.len(), 1);
         assert!(!notes[0].pinned, "new column defaults to 0 for existing rows");
@@ -425,6 +545,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rollback.db");
         let mut db = Database::open(&path).unwrap();
+        assert_eq!(db.rollback_last().unwrap(), Some(3));
+        assert_eq!(db.schema_version().unwrap(), 2);
         assert_eq!(db.rollback_last().unwrap(), Some(2));
         assert_eq!(db.schema_version().unwrap(), 1);
         assert_eq!(db.rollback_last().unwrap(), Some(1));
@@ -433,8 +555,8 @@ mod tests {
 
         // Migrating again after a full rollback restores the schema cleanly.
         let applied = db.migrate().unwrap();
-        assert_eq!(applied.len(), 2);
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(applied.len(), 3);
+        assert_eq!(db.schema_version().unwrap(), 3);
         db.create_note("after rollback", "still works", false).unwrap();
         assert_eq!(db.list_notes().unwrap().len(), 1);
     }
@@ -461,5 +583,84 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ok_table, 0, "transaction must roll back partial DDL");
+    }
+
+    #[test]
+    fn notes_update_delete_and_autosave_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.db");
+        let id = {
+            let db = Database::open(&path).unwrap();
+            let id = db.create_note("", "", false).unwrap();
+            assert!(db.update_note(id, "Draft", "first save").unwrap());
+            let note = db.get_note(id).unwrap().unwrap();
+            assert_eq!(note.title, "Draft");
+            assert_eq!(note.body, "first save");
+            assert!(db.search_notes("save").unwrap().iter().any(|n| n.id == id));
+            id
+        };
+
+        // Simulate an app restart and a later autosave overwrite.
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.get_note(id).unwrap().unwrap().title, "Draft");
+        assert!(db.update_note(id, "Final title", "updated body").unwrap());
+        assert!(db.search_notes("updated").unwrap().iter().any(|n| n.id == id));
+        assert!(db.delete_note(id).unwrap());
+        assert!(db.get_note(id).unwrap().is_none());
+        assert!(!db.delete_note(id).unwrap());
+    }
+
+    #[test]
+    fn todos_crud_and_ordering() {
+        let db = Database::open_in_memory().unwrap();
+        let first = db.create_todo("Buy milk").unwrap();
+        let second = db.create_todo("Ship MVP").unwrap();
+
+        let todos = db.list_todos().unwrap();
+        assert_eq!(todos.len(), 2);
+        assert_eq!(todos[0].title, "Ship MVP", "newest incomplete first");
+
+        assert!(db.set_todo_completed(first, true).unwrap());
+        let todos = db.list_todos().unwrap();
+        assert_eq!(todos[0].title, "Ship MVP", "incomplete items come first");
+        assert_eq!(todos[1].completed, true);
+
+        assert!(db.set_todo_completed(first, false).unwrap());
+        assert_eq!(
+            db.list_todos().unwrap().iter().find(|t| t.id == first).unwrap().completed,
+            false
+        );
+        assert!(db.delete_todo(second).unwrap());
+        assert_eq!(db.list_todos().unwrap().len(), 1);
+        assert!(!db.delete_todo(second).unwrap());
+    }
+
+    #[test]
+    fn settings_roundtrip_and_overwrite() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.get_setting("language").unwrap(), None);
+        db.set_setting("language", "zh-CN").unwrap();
+        assert_eq!(db.get_setting("language").unwrap().as_deref(), Some("zh-CN"));
+        db.set_setting("language", "en").unwrap();
+        assert_eq!(db.get_setting("language").unwrap().as_deref(), Some("en"));
+        db.set_setting("theme", "dark").unwrap();
+        assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some("dark"));
+    }
+
+    #[test]
+    fn upgrade_from_v2_to_v3_preserves_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v2.db");
+        {
+            let mut db = Database::open(&path).unwrap();
+            db.rollback_to(2).unwrap();
+            let id = db.create_note("legacy", "kept", false).unwrap();
+            assert!(id > 0);
+        }
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 3);
+        assert_eq!(db.list_notes().unwrap().len(), 1);
+        assert!(db.create_todo("new table works").unwrap() > 0);
+        assert!(db.get_setting("missing").unwrap().is_none());
     }
 }

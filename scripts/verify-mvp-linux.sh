@@ -1,0 +1,413 @@
+#!/usr/bin/env bash
+# MVP Linux UI verification harness.
+#
+# Launches the real app on the current X display, drives the MVP UI with
+# xdotool (notes CRUD/autosave, markdown preview + image insert, todos,
+# language/theme/hotkey settings, startup recovery) and verifies SQLite state
+# and the JSON report. Raw logs, reports and screenshots go to --out.
+#
+# Requirements: X display (1364x1024, WM=xfwm4), xdotool, xwininfo, scrot,
+# python3, sqlite3 (python sqlite3 module is sufficient).
+#
+# Usage:
+#   scripts/verify-mvp-linux.sh [--out DIR] [--no-build]
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+if [[ -f "$HOME/.cargo/env" ]]; then
+  # shellcheck disable=SC1091
+  source "$HOME/.cargo/env"
+fi
+
+OUT="$ROOT/mvp-output/linux"
+DO_BUILD=1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out) OUT="$2"; shift 2 ;;
+    --no-build) DO_BUILD=0; shift ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+DISPLAY="${DISPLAY:-:99}"
+export DISPLAY
+BIN="$ROOT/target/debug/tips-app"
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+SUMMARY="$OUT/summary.txt"
+: > "$SUMMARY"
+PASS=0
+FAIL=0
+APP_PID=""
+
+cleanup() {
+  if [[ -n "$APP_PID" ]] && kill -0 "$APP_PID" 2>/dev/null; then
+    kill "$APP_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+record() { # name status detail
+  local name="$1" status="$2" detail="${3:-}"
+  if [[ "$status" == "PASS" ]]; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1))
+  fi
+  printf '[%s] %s — %s\n' "$status" "$name" "$detail" | tee -a "$SUMMARY"
+}
+
+jget() { # file dotted.path
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    value = json.load(f)
+for key in sys.argv[2].split('.'):
+    value = value[int(key)] if key.isdigit() else value[key]
+if isinstance(value, bool):
+    print("true" if value else "false")
+elif value is None:
+    print("null")
+else:
+    print(value)
+PY
+}
+
+# UI coordinates are relative to the main window origin.
+WX=100
+WY=100
+click_rel() { # x y
+  xdotool mousemove "$((WX + $1))" "$((WY + $2))" click 1 >/dev/null 2>&1 || true
+}
+shot() { # name
+  scrot -o -a "${WX},${WY},380,680" "$OUT/$1.png" >/dev/null 2>&1 || true
+}
+
+wait_ready() { # report_path
+  local report="$1"
+  for _ in $(seq 1 60); do
+    sleep 0.5
+    if ! kill -0 "$APP_PID" 2>/dev/null; then
+      return 1
+    fi
+    if [[ -f "$report" ]]; then
+      local raw
+      raw="$(jget "$report" window.raw_handle 2>/dev/null || true)"
+      if [[ "$raw" == x11:0x* ]]; then
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+# --- Build + tests ---------------------------------------------------------
+if [[ "$DO_BUILD" == "1" ]]; then
+  if cargo build -p tips-app > "$OUT/build.log" 2>&1; then
+    record "build (tips-app default gpui-component UI)" PASS "cargo build succeeded"
+  else
+    record "build (tips-app)" FAIL "see $OUT/build.log"
+    tail -40 "$OUT/build.log"
+    exit 1
+  fi
+else
+  record "build" PASS "--no-build (using existing $BIN)"
+fi
+
+if cargo test -p tips-core > "$OUT/core-tests.log" 2>&1; then
+  CORE_RESULT="$(grep -E '^test result:' "$OUT/core-tests.log" | head -1)"
+  record "core tests (SQLite migrations/CRUD/settings, snap, i18n)" PASS "$CORE_RESULT"
+else
+  record "core tests" FAIL "see $OUT/core-tests.log"
+fi
+if cargo test -p tips-app > "$OUT/app-tests.log" 2>&1; then
+  APP_RESULT="$(grep -E '^test result:' "$OUT/app-tests.log" | head -1)"
+  record "app tests (hotkey binding, image markdown helpers)" PASS "$APP_RESULT"
+else
+  record "app tests" FAIL "see $OUT/app-tests.log"
+fi
+
+# --- Test fixture image ----------------------------------------------------
+TEST_IMG="$OUT/test-image.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' | base64 -d > "$TEST_IMG"
+
+DB="$OUT/data/tips.db"
+q() { python3 - "$DB" "$1" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+row = con.execute(sys.argv[2]).fetchone()
+print("" if row is None else "|".join("" if v is None else str(v) for v in row))
+PY
+}
+
+# --- First launch ----------------------------------------------------------
+pkill -x tips-app 2>/dev/null || true
+sleep 0.5
+REPORT="$OUT/report.json"
+setsid "$BIN" \
+  --data-dir "$OUT/data" \
+  --report "$REPORT" \
+  --no-tray \
+  > "$OUT/app.log" 2>&1 < /dev/null &
+APP_PID=$!
+if ! wait_ready "$REPORT"; then
+  record "app startup" FAIL "see $OUT/app.log"
+  tail -30 "$OUT/app.log"
+  exit 1
+fi
+sleep 2.2
+shot "01-startup"
+
+# --- Notes: new + type + autosave -----------------------------------------
+click_rel 328 150   # New
+sleep 0.5
+xdotool type --delay 25 "MVP Test Note"
+sleep 0.3
+click_rel 190 500   # editor
+sleep 0.3
+xdotool type --delay 15 "Hello **world** from MVP"
+sleep 1.3
+NOTE_TITLE="$(q "SELECT title FROM notes WHERE id=3")"
+NOTE_BODY="$(q "SELECT body FROM notes WHERE id=3")"
+if [[ "$NOTE_TITLE" == "MVP Test Note" && "$NOTE_BODY" == "Hello **world** from MVP" ]]; then
+  record "notes: create + edit + autosave" PASS "note id=3 persisted with title/body after debounce"
+else
+  record "notes: create + edit + autosave" FAIL "id3 title='$NOTE_TITLE' body='$NOTE_BODY'"
+fi
+
+# --- Notes: list selection + edit existing note ---------------------------
+click_rel 190 310   # third card (Welcome to Tips)
+sleep 0.5
+click_rel 190 500   # editor
+sleep 0.25
+xdotool type --delay 15 " edited"
+sleep 1.3
+WELCOME_BODY="$(q "SELECT body FROM notes WHERE id=1")"
+if [[ "$WELCOME_BODY" == *"edited"* ]]; then
+  record "notes: select from list + edit existing" PASS "note id=1 updated from list selection"
+else
+  record "notes: select from list + edit existing" FAIL "id1 body='$WELCOME_BODY'"
+fi
+
+# After saving, the edited note moves up; select the MVP note again (third card)
+# and confirm routing by typing.
+click_rel 190 310   # third card (MVP Test Note)
+sleep 0.5
+click_rel 190 500   # editor
+sleep 0.25
+xdotool type --delay 15 " +list"
+sleep 1.3
+ROUTED_BODY="$(q "SELECT body FROM notes WHERE id=3")"
+if [[ "$ROUTED_BODY" == *"+list"* ]]; then
+  record "notes: switch back to note via list" PASS "subsequent edit routed to note id=3"
+else
+  record "notes: switch back to note via list" FAIL "id3 body='$ROUTED_BODY'"
+fi
+
+# --- Markdown preview ------------------------------------------------------
+click_rel 105 402   # Preview
+sleep 0.7
+shot "02-markdown-preview"
+if kill -0 "$APP_PID" 2>/dev/null; then
+  record "markdown preview mode" PASS "switched to preview without error (screenshot 02-markdown-preview.png)"
+else
+  record "markdown preview mode" FAIL "app exited"
+fi
+
+# --- Image insert dialog ---------------------------------------------------
+click_rel 55 402    # Edit
+sleep 0.3
+click_rel 185 402   # Insert image
+sleep 0.6
+shot "03-image-dialog"
+xdotool type --delay 10 "$TEST_IMG"
+sleep 0.2
+click_rel 180 378   # alt input
+sleep 0.2
+xdotool type --delay 15 "demo alt"
+sleep 0.2
+click_rel 320 417   # Insert
+sleep 1.2
+IMG_ROW="$(q "SELECT count(*) FROM notes WHERE id=3 AND body LIKE '%![demo alt](images/%'")"
+IMG_COPY="$(ls "$OUT/data/images" 2>/dev/null | wc -l | tr -d ' ')"
+if [[ "$IMG_ROW" == "1" && "$IMG_COPY" -ge 1 ]]; then
+  record "image insert (copy + markdown)" PASS "copied $IMG_COPY file(s) to data/images and appended markdown"
+else
+  record "image insert (copy + markdown)" FAIL "markdown rows=$IMG_ROW copied=$IMG_COPY"
+fi
+click_rel 105 402   # Preview again to render the image
+sleep 0.7
+shot "04-preview-with-image"
+click_rel 55 402    # back to Edit
+sleep 0.3
+
+# --- Todos -----------------------------------------------------------------
+click_rel 190 96    # Todos tab
+sleep 0.5
+click_rel 160 166   # todo input
+sleep 0.2
+xdotool type --delay 15 "Buy milk"
+xdotool key Return
+sleep 0.4
+xdotool type --delay 15 "Write report"
+xdotool key Return
+sleep 0.5
+TODO_COUNT="$(q "SELECT count(*) FROM todos")"
+if [[ "$TODO_COUNT" == "2" ]]; then
+  record "todos: create two items" PASS "2 todos persisted"
+else
+  record "todos: create two items" FAIL "todo count=$TODO_COUNT"
+fi
+
+click_rel 50 222    # checkbox of first row (Write report)
+sleep 0.6
+TODO_DONE="$(q "SELECT completed FROM todos WHERE id=2")"
+if [[ "$TODO_DONE" == "1" ]]; then
+  record "todos: check completed" PASS "todo id=2 completed=1"
+else
+  record "todos: check completed" FAIL "todo id=2 completed=$TODO_DONE"
+fi
+shot "05-todos"
+
+click_rel 322 222   # delete first row (Buy milk)
+sleep 0.6
+TODO_REMAIN="$(q "SELECT id || ':' || completed FROM todos")"
+if [[ "$TODO_REMAIN" == "2:1" ]]; then
+  record "todos: delete" PASS "todo id=1 removed; remaining $TODO_REMAIN"
+else
+  record "todos: delete" FAIL "remaining '$TODO_REMAIN'"
+fi
+
+# --- Settings: language, theme, hotkey ------------------------------------
+click_rel 285 96    # Settings tab
+sleep 0.5
+shot "06-settings"
+click_rel 163 183   # English
+sleep 0.6
+LANG_SETTING="$(q "SELECT value FROM settings WHERE key='language'")"
+REPORT_LOCALE="$(jget "$REPORT" i18n.locale 2>/dev/null || echo '?')"
+if [[ "$LANG_SETTING" == "en" && "$REPORT_LOCALE" == "en" ]]; then
+  record "i18n: switch to English" PASS "settings language=en, report i18n.locale=en"
+else
+  record "i18n: switch to English" FAIL "db=$LANG_SETTING report=$REPORT_LOCALE"
+fi
+shot "07-settings-en"
+
+click_rel 132 284   # Dark theme
+sleep 0.7
+THEME_SETTING="$(q "SELECT value FROM settings WHERE key='theme'")"
+REPORT_THEME="$(jget "$REPORT" theme 2>/dev/null || echo '?')"
+if [[ "$THEME_SETTING" == "dark" && "$REPORT_THEME" == "dark" ]]; then
+  record "theme: switch to dark" PASS "settings theme=dark, report theme=dark"
+else
+  record "theme: switch to dark" FAIL "db=$THEME_SETTING report=$REPORT_THEME"
+fi
+shot "08-settings-dark"
+
+click_rel 165 387   # hotkey input
+sleep 0.2
+xdotool key ctrl+a
+xdotool type --delay 15 "Ctrl+Alt+K"
+sleep 0.15
+xdotool key Return
+sleep 0.8
+HK_SETTING="$(q "SELECT value FROM settings WHERE key='hotkey'")"
+HK_REG="$(jget "$REPORT" hotkey.registered 2>/dev/null || echo '?')"
+HK_BIND="$(jget "$REPORT" hotkey.binding 2>/dev/null || echo '?')"
+if [[ "$HK_SETTING" == "Ctrl+Alt+K" && "$HK_REG" == "true" && "$HK_BIND" == "Ctrl+Alt+K" ]]; then
+  record "hotkey: rebind via settings" PASS "binding Ctrl+Alt+K persisted and registered"
+else
+  record "hotkey: rebind via settings" FAIL "db=$HK_SETTING registered=$HK_REG binding=$HK_BIND"
+fi
+HK_BEFORE="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["hotkey_events"]))' "$REPORT")"
+xdotool key ctrl+alt+k
+sleep 0.9
+HK_AFTER="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["hotkey_events"]))' "$REPORT")"
+if [[ "$HK_AFTER" -gt "$HK_BEFORE" ]]; then
+  record "hotkey: new binding triggers event" PASS "Ctrl+Alt+K event count $HK_BEFORE -> $HK_AFTER"
+else
+  record "hotkey: new binding triggers event" FAIL "no event for Ctrl+Alt+K"
+fi
+shot "09-settings-hotkey"
+
+# --- Notes: delete selected note -------------------------------------------
+click_rel 85 96     # Notes tab (English labels)
+sleep 0.5
+click_rel 325 401   # Delete
+sleep 0.7
+NOTE_REMAIN="$(q "SELECT count(*) FROM notes WHERE id=3")"
+NOTES_TOTAL="$(q "SELECT count(*) FROM notes")"
+if [[ "$NOTE_REMAIN" == "0" && "$NOTES_TOTAL" == "2" ]]; then
+  record "notes: delete selected" PASS "note id=3 removed; 2 notes remain"
+else
+  record "notes: delete selected" FAIL "id3 rows=$NOTE_REMAIN total=$NOTES_TOTAL"
+fi
+shot "10-notes-after-delete"
+
+# --- Restart: startup recovery --------------------------------------------
+kill "$APP_PID" 2>/dev/null || true
+wait "$APP_PID" 2>/dev/null || true
+APP_PID=""
+sleep 0.6
+
+REPORT2="$OUT/report-restart.json"
+setsid "$BIN" \
+  --data-dir "$OUT/data" \
+  --report "$REPORT2" \
+  --no-tray \
+  > "$OUT/app-restart.log" 2>&1 < /dev/null &
+APP_PID=$!
+if ! wait_ready "$REPORT2"; then
+  record "restart startup" FAIL "see $OUT/app-restart.log"
+else
+  sleep 1.5
+  python3 - "$REPORT2" <<'PY' > "$OUT/restart-check.txt"
+import json, sys
+d = json.load(open(sys.argv[1]))
+ok = (
+    d["theme"] == "dark"
+    and d["i18n"]["locale"] == "en"
+    and d["hotkey"]["binding"] == "Ctrl+Alt+K"
+    and d["hotkey"]["registered"] is True
+    and d["db"]["schema_version"] == 3
+    and d["db"]["newly_applied"] == []
+    and d["db"]["note_count"] == 2
+)
+print("true" if ok else "false")
+print(json.dumps({"theme": d["theme"], "locale": d["i18n"]["locale"], "hotkey": d["hotkey"], "db": {"schema_version": d["db"]["schema_version"], "newly_applied": d["db"]["newly_applied"], "note_count": d["db"]["note_count"]}}))
+PY
+  RESTART_OK="$(head -1 "$OUT/restart-check.txt")"
+  TODOS_RESTORED="$(q "SELECT id || ':' || completed FROM todos")"
+  WELCOME_RESTORED="$(q "SELECT count(*) FROM notes WHERE id=1 AND body LIKE '%edited%'")"
+  if [[ "$RESTART_OK" == "true" && "$TODOS_RESTORED" == "2:1" && "$WELCOME_RESTORED" == "1" ]]; then
+    record "startup recovery (notes/todos/settings/theme/hotkey)" PASS "theme=dark locale=en hotkey=Ctrl+Alt+K registered, schema v3 newly_applied=[], todo 2:1 restored"
+  else
+    record "startup recovery" FAIL "$(cat "$OUT/restart-check.txt"); todos='$TODOS_RESTORED' welcome_edited=$WELCOME_RESTORED"
+  fi
+  HK_BEFORE2="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["hotkey_events"]))' "$REPORT2")"
+  xdotool key ctrl+alt+k
+  sleep 0.9
+  HK_AFTER2="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["hotkey_events"]))' "$REPORT2")"
+  if [[ "$HK_AFTER2" -gt "$HK_BEFORE2" ]]; then
+    record "hotkey restored after restart" PASS "persisted binding Ctrl+Alt+K triggered ($HK_BEFORE2 -> $HK_AFTER2)"
+  else
+    record "hotkey restored after restart" FAIL "no event after restart for Ctrl+Alt+K"
+  fi
+  shot "11-restart-restored"
+fi
+kill "$APP_PID" 2>/dev/null || true
+wait "$APP_PID" 2>/dev/null || true
+APP_PID=""
+
+echo
+echo "================ SUMMARY ================"
+cat "$SUMMARY"
+echo "PASS=$PASS FAIL=$FAIL"
+echo "evidence dir: $OUT"
+if [[ "$FAIL" -eq 0 ]]; then
+  exit 0
+else
+  exit 1
+fi

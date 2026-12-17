@@ -105,6 +105,7 @@ pub struct Report {
     pub generated_at_ms: u64,
     pub gpui_version: String,
     pub ui_backend: String,
+    pub theme: String,
     pub window: WindowReport,
     pub db: DbReport,
     pub i18n: I18nReport,
@@ -122,6 +123,7 @@ impl Report {
         report.generated_at_ms = now_ms();
         report.gpui_version = "0.3.0".to_string();
         report.ui_backend = ui_backend.to_string();
+        report.theme = "light".to_string();
         report.snap.threshold_px = 12.0;
         report
     }
