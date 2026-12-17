@@ -5,7 +5,7 @@
     allow(dead_code, unused_imports, unused_mut, unused_variables)
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
@@ -21,10 +21,18 @@ use tips_core::db::{Database, Note, Todo};
 use tips_core::i18n::{I18n, Locale};
 use tips_core::snap::{Rect, snap_rect};
 
+use crate::autostart;
+use crate::backup;
 use crate::hotkey::HotkeyRegistration;
+use crate::images::{append_image_markdown, cleanup_orphan_images, import_image_file};
+use crate::picker::{self, PickOutcome};
 use crate::platform;
-use crate::report::{HotkeyEvent as ReportHotkeyEvent, Report, SnapEvent, now_ms};
-use crate::tray::{MENU_QUIT_ID, MENU_SHOW_ID, TrayHandle};
+use crate::report::{
+    AutostartReport, HotkeyEvent as ReportHotkeyEvent, Report, SnapEvent, now_ms,
+};
+use crate::tray::{
+    MENU_NEW_NOTE_ID, MENU_QUIT_ID, MENU_SETTINGS_ID, MENU_SHOW_ID, MENU_TODOS_ID, TrayHandle,
+};
 
 #[cfg(feature = "gpui-component-ui")]
 use gpui_component::{
@@ -60,7 +68,10 @@ pub struct AppView {
     hotkey_binding: String,
     hotkey_error: Option<String>,
     hotkey_saved_notice: bool,
-    _tray: Option<TrayHandle>,
+    tray: Option<TrayHandle>,
+    autostart_enabled: bool,
+    data_notice: Option<String>,
+    data_error: Option<String>,
     db: Database,
     data_dir: PathBuf,
     theme_name: String,
@@ -73,6 +84,7 @@ pub struct AppView {
     autosave_due: Option<Instant>,
     save_error: Option<String>,
     image_dialog_open: bool,
+    image_picker_pending: bool,
     image_error: Option<String>,
     snap_threshold: f64,
     peer_bounds: Option<Rect>,
@@ -152,6 +164,12 @@ impl AppView {
         report.snap.threshold_px = snap_threshold;
         report.snap.peer_bounds = peer_bounds.map(|r| [r.x, r.y, r.w, r.h]);
         report.theme = initial_theme.clone();
+        let autostart_enabled = autostart::is_enabled();
+        report.autostart = AutostartReport {
+            enabled: autostart_enabled,
+            path: autostart::current_path().map(|path| path.display().to_string()),
+            error: None,
+        };
         report.write(report_path.as_deref());
         log::info!(
             "main window opened: bounds={:?} report={:?}",
@@ -358,6 +376,27 @@ impl AppView {
                         } else if event.id == MENU_SHOW_ID {
                             log::info!("tray menu: show");
                             window.activate_window();
+                        } else if event.id == MENU_NEW_NOTE_ID {
+                            log::info!("tray menu: new note");
+                            window.activate_window();
+                            #[cfg(feature = "gpui-component-ui")]
+                            view.new_note(window, cx);
+                            #[cfg(not(feature = "gpui-component-ui"))]
+                            {
+                                view.tab = Tab::Notes;
+                                cx.notify();
+                            }
+                            changed = true;
+                        } else if event.id == MENU_TODOS_ID {
+                            log::info!("tray menu: todos");
+                            window.activate_window();
+                            view.set_tab(Tab::Todos, cx);
+                            changed = true;
+                        } else if event.id == MENU_SETTINGS_ID {
+                            log::info!("tray menu: settings");
+                            window.activate_window();
+                            view.set_tab(Tab::Settings, cx);
+                            changed = true;
                         }
                     }
                     while tray_icon::TrayIconEvent::receiver().try_recv().is_ok() {
@@ -405,7 +444,10 @@ impl AppView {
             hotkey_binding: initial_hotkey_binding,
             hotkey_error: None,
             hotkey_saved_notice: false,
-            _tray: tray,
+            tray,
+            autostart_enabled,
+            data_notice: None,
+            data_error: None,
             db,
             data_dir,
             theme_name: initial_theme,
@@ -418,6 +460,7 @@ impl AppView {
             autosave_due: None,
             save_error: None,
             image_dialog_open: false,
+            image_picker_pending: false,
             image_error: None,
             snap_threshold,
             peer_bounds,
@@ -595,6 +638,27 @@ impl AppView {
         self.refresh_placeholders(window, cx);
         #[cfg(not(feature = "gpui-component-ui"))]
         let _ = window;
+        // Refresh tray menu labels/tooltip in place for the new locale.
+        let i18n_snapshot = self.i18n.clone();
+        let refresh_outcome = self.tray.as_mut().map(|tray| {
+            match tray.refresh_labels(&i18n_snapshot) {
+                Ok(()) => Ok(tray.labels()),
+                Err(err) => Err(err),
+            }
+        });
+        match refresh_outcome {
+            Some(Ok(labels)) => {
+                self.report.tray.menu_locale = locale.code().to_string();
+                self.report.tray.menu_items = labels;
+                self.report.tray.refresh_count += 1;
+                log::info!("tray menu refreshed for locale {}", locale.code());
+            }
+            Some(Err(err)) => {
+                log::error!("tray menu refresh failed: {err}");
+                self.report.errors.push(format!("tray refresh: {err}"));
+            }
+            None => {}
+        }
         self.report.i18n = i18n_report(&self.i18n);
         self.report.write(self.report_path.as_deref());
         log::info!("locale switched to {}", locale.code());
@@ -772,10 +836,32 @@ impl AppView {
         self.dirty = false;
         self.autosave_due = None;
         match self.db.delete_note(id) {
-            Ok(_) => {
+            Ok(deleted) => {
                 self.reload_notes(cx);
+                if deleted {
+                    // Remove images under images/ that no remaining note references.
+                    let cleanup = cleanup_orphan_images(&self.data_dir, &self.notes);
+                    self.report.images.cleanup_runs += 1;
+                    self.report
+                        .images
+                        .removed_orphans
+                        .extend(cleanup.removed.iter().cloned());
+                    for err in &cleanup.errors {
+                        self.report.images.cleanup_errors.push(err.clone());
+                        self.report.errors.push(format!("image cleanup: {err}"));
+                    }
+                    if !cleanup.removed.is_empty() || !cleanup.errors.is_empty() {
+                        log::info!(
+                            "orphan image cleanup after note {id}: removed={:?} kept={} errors={:?}",
+                            cleanup.removed,
+                            cleanup.kept.len(),
+                            cleanup.errors
+                        );
+                    }
+                }
                 self.selected_note_id = self.notes.first().map(|note| note.id);
                 self.load_selected_note_into_inputs(window, cx);
+                self.report.write(self.report_path.as_deref());
                 log::info!("note deleted: id={id}");
                 cx.notify();
             }
@@ -883,11 +969,18 @@ impl AppView {
     // --- Images -------------------------------------------------------------
 
     #[cfg(feature = "gpui-component-ui")]
-    fn open_image_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_image_fallback_dialog(
+        &mut self,
+        prefill_path: Option<&str>,
+        error: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.image_dialog_open = true;
-        self.image_error = None;
-        self.image_path_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.image_error = error;
+        self.image_path_input.update(cx, |state, cx| {
+            state.set_value(prefill_path.unwrap_or("").to_string(), window, cx)
+        });
         self.image_alt_input
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.image_path_input
@@ -895,37 +988,128 @@ impl AppView {
         cx.notify();
     }
 
-    fn import_image(&self, raw_path: &str) -> Result<String, String> {
-        let trimmed = raw_path.trim().trim_matches('"');
-        if trimmed.is_empty() {
-            return Err("image path is empty".to_string());
+    /// Prefer the system file picker (rfd); if it is unavailable, fails or
+    /// returns no selection, fall back to the built-in path input dialog.
+    #[cfg(feature = "gpui-component-ui")]
+    fn start_image_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.image_picker_pending || self.image_dialog_open {
+            return;
         }
-        let source = PathBuf::from(trimmed);
-        validate_image_source(&source)?;
-        let images_dir = self.data_dir.join("images");
-        std::fs::create_dir_all(&images_dir)
-            .map_err(|err| format!("create images dir: {err}"))?;
-        let dest_name = image_dest_filename(now_ms(), &source);
-        let dest = images_dir.join(&dest_name);
-        std::fs::copy(&source, &dest).map_err(|err| format!("copy image: {err}"))?;
-        Ok(format!("images/{dest_name}"))
+        if picker::picker_env_forces_fallback(std::env::var("TIPS_FILE_PICKER").ok().as_deref()) {
+            self.report.images.last_picker_result = "fallback-env".to_string();
+            log::info!("image picker: forced fallback via TIPS_FILE_PICKER");
+            self.report.write(self.report_path.as_deref());
+            self.open_image_fallback_dialog(None, None, window, cx);
+            return;
+        }
+        self.image_picker_pending = true;
+        self.report.images.picker_attempts += 1;
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
+        let title = self.i18n.t("image.title");
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async move {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        picker::pick_image_file(&title)
+                    }))
+                    .ok()
+                    .flatten()
+                })
+                .await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.image_picker_pending = false;
+                match picker::interpret_pick(picked) {
+                    PickOutcome::Selected(path) => {
+                        view.report.images.picker_selected += 1;
+                        view.report.images.last_picker_result = "selected".to_string();
+                        let alt = path
+                            .file_stem()
+                            .and_then(|stem| stem.to_str())
+                            .unwrap_or("")
+                            .to_string();
+                        log::info!("image picker selected: {}", path.display());
+                        view.insert_picked_image(&path, &alt, window, cx);
+                    }
+                    PickOutcome::Fallback => {
+                        view.report.images.picker_fallback += 1;
+                        view.report.images.last_picker_result = "fallback".to_string();
+                        log::info!(
+                            "image picker returned no selection or was unavailable; opening fallback path dialog"
+                        );
+                        view.open_image_fallback_dialog(None, None, window, cx);
+                        view.report.write(view.report_path.as_deref());
+                    }
+                }
+            });
+        });
+        self._tasks.push(task);
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn insert_picked_image(
+        &mut self,
+        source: &std::path::Path,
+        alt: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match import_image_file(&self.data_dir, source, now_ms()) {
+            Ok(relative) => {
+                self.report.images.last_picker_result = "imported".to_string();
+                self.apply_imported_image(&relative, alt, window, cx);
+            }
+            Err(message) => {
+                log::error!("image insert failed: {message}");
+                self.report.errors.push(format!("image: {message}"));
+                self.report.images.last_picker_result = "invalid-source".to_string();
+                let prefill = source.display().to_string();
+                self.open_image_fallback_dialog(Some(&prefill), Some(message), window, cx);
+                self.report.write(self.report_path.as_deref());
+            }
+        }
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn apply_imported_image(
+        &mut self,
+        relative: &str,
+        alt: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.editor.read(cx).value().to_string();
+        let next = append_image_markdown(&current, relative, alt);
+        self.editor
+            .update(cx, |state, cx| state.set_value(next, window, cx));
+        self.image_dialog_open = false;
+        self.image_error = None;
+        self.on_editor_changed(cx);
+        log::info!("image inserted: {relative}");
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
     }
 
     #[cfg(feature = "gpui-component-ui")]
     fn confirm_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw_path = self.image_path_input.read(cx).value().trim().to_string();
         let alt = self.image_alt_input.read(cx).value().to_string();
-        match self.import_image(&raw_path) {
+        let trimmed = raw_path.trim_matches('"');
+        if trimmed.is_empty() {
+            let message = "image path is empty".to_string();
+            log::error!("image insert failed: {message}");
+            self.image_error = Some(message.clone());
+            self.report.errors.push(format!("image: {message}"));
+            self.report.write(self.report_path.as_deref());
+            cx.notify();
+            return;
+        }
+        let source = PathBuf::from(trimmed);
+        match import_image_file(&self.data_dir, &source, now_ms()) {
             Ok(relative) => {
-                let current = self.editor.read(cx).value().to_string();
-                let next = append_image_markdown(&current, &relative, &alt);
-                self.editor
-                    .update(cx, |state, cx| state.set_value(next, window, cx));
-                self.image_dialog_open = false;
-                self.image_error = None;
-                self.on_editor_changed(cx);
-                log::info!("image inserted: {relative}");
-                cx.notify();
+                self.report.images.last_picker_result = "imported-fallback".to_string();
+                self.apply_imported_image(&relative, &alt, window, cx);
             }
             Err(message) => {
                 log::error!("image insert failed: {message}");
@@ -935,6 +1119,101 @@ impl AppView {
                 cx.notify();
             }
         }
+    }
+
+    // --- Startup autostart + data backup/export ----------------------------
+
+    fn set_autostart(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        match autostart::set_enabled(enabled) {
+            Ok(path) => {
+                self.autostart_enabled = enabled;
+                self.report.autostart = AutostartReport {
+                    enabled,
+                    path: Some(path.display().to_string()),
+                    error: None,
+                };
+                log::info!(
+                    "autostart {}: {}",
+                    if enabled { "enabled" } else { "disabled" },
+                    path.display()
+                );
+            }
+            Err(err) => {
+                log::error!("autostart update failed: {err}");
+                self.report.autostart = AutostartReport {
+                    enabled: self.autostart_enabled,
+                    path: autostart::current_path().map(|path| path.display().to_string()),
+                    error: Some(err.clone()),
+                };
+                self.report.errors.push(format!("autostart: {err}"));
+            }
+        }
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
+    }
+
+    fn run_backup(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "gpui-component-ui")]
+        self.flush_autosave(cx);
+        let dest = backup::default_backup_dir(&self.data_dir);
+        match backup::backup_data(&self.db, &self.data_dir, &dest) {
+            Ok(summary) => {
+                log::info!(
+                    "backup created: {} ({} notes, {} images)",
+                    summary.dest,
+                    summary.notes,
+                    summary.images_copied.len()
+                );
+                let path = summary.dest;
+                self.data_notice = Some(self.i18n.tf("settings.backup.done", &[("path", &path)]));
+                self.data_error = None;
+            }
+            Err(err) => {
+                log::error!("backup failed: {err}");
+                self.data_notice = None;
+                self.data_error = Some(
+                    self.i18n
+                        .tf("settings.data.error", &[("error", &err)]),
+                );
+                self.report.errors.push(format!("backup: {err}"));
+            }
+        }
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
+    }
+
+    fn run_export(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "gpui-component-ui")]
+        self.flush_autosave(cx);
+        let dest = backup::default_export_dir(&self.data_dir);
+        match backup::export_notes(&self.db, &self.data_dir, &dest) {
+            Ok(summary) => {
+                log::info!(
+                    "export created: {} ({} notes, {} images)",
+                    summary.dest,
+                    summary.notes_exported,
+                    summary.images_copied.len()
+                );
+                let path = summary.dest;
+                let count = summary.notes_exported.to_string();
+                self.data_notice = Some(self.i18n.tf(
+                    "settings.export.done",
+                    &[("count", &count), ("path", &path)],
+                ));
+                self.data_error = None;
+            }
+            Err(err) => {
+                log::error!("export failed: {err}");
+                self.data_notice = None;
+                self.data_error = Some(
+                    self.i18n
+                        .tf("settings.data.error", &[("error", &err)]),
+                );
+                self.report.errors.push(format!("export: {err}"));
+            }
+        }
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
     }
 
     #[cfg(not(feature = "gpui-component-ui"))]
@@ -1394,7 +1673,7 @@ impl AppView {
                                 .ghost()
                                 .on_click(cx.listener(
                                     |this, _: &ClickEvent, window, cx| {
-                                        this.open_image_dialog(window, cx)
+                                        this.start_image_picker(window, cx)
                                     },
                                 )),
                         )
@@ -1641,6 +1920,14 @@ impl AppView {
         let hotkey_hint = self
             .i18n
             .tf("settings.hotkey.hint", &[("binding", &hotkey_binding)]);
+        let startup_label = self.i18n.t("settings.startup");
+        let autostart_label = self.i18n.t("settings.autostart");
+        let data_label = self.i18n.t("settings.data");
+        let backup_label = self.i18n.t("settings.backup");
+        let export_label = self.i18n.t("settings.export");
+        let autostart_enabled = self.autostart_enabled;
+        let data_notice = self.data_notice.clone();
+        let data_error = self.data_error.clone();
 
         let language_card = div()
             .flex()
@@ -1794,6 +2081,96 @@ impl AppView {
             );
         }
 
+        let startup_card = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .shadow_xs()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(startup_label),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Checkbox::new("settings-autostart")
+                            .checked(autostart_enabled)
+                            .on_click(cx.listener(
+                                |this, checked: &bool, _window, cx| {
+                                    this.set_autostart(*checked, cx)
+                                },
+                            )),
+                    )
+                    .child(div().text_sm().child(autostart_label)),
+            );
+
+        let mut data_card = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .shadow_xs()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(data_label),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("settings-backup")
+                            .label(backup_label)
+                            .secondary()
+                            .compact()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.run_backup(cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("settings-export")
+                            .label(export_label)
+                            .secondary()
+                            .compact()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.run_export(cx)
+                            })),
+                    ),
+            );
+        if let Some(notice) = data_notice {
+            data_card = data_card.child(
+                div()
+                    .text_xs()
+                    .text_color(primary)
+                    .child(notice),
+            );
+        }
+        if let Some(err) = data_error {
+            data_card = data_card.child(
+                div()
+                    .text_xs()
+                    .text_color(danger)
+                    .child(err),
+            );
+        }
+
         div()
             .id("mvp-settings-scroll")
             .flex_1()
@@ -1805,6 +2182,8 @@ impl AppView {
             .child(language_card)
             .child(theme_card)
             .child(hotkey_card)
+            .child(startup_card)
+            .child(data_card)
             .into_any_element()
     }
 
@@ -2177,64 +2556,6 @@ fn note_summary(body: &str, max_chars: usize) -> String {
     truncate(&collapsed, max_chars)
 }
 
-fn validate_image_source(path: &Path) -> Result<(), String> {
-    if !path.exists() {
-        return Err(format!("file not found: {}", path.display()));
-    }
-    if !path.is_file() {
-        return Err(format!("not a file: {}", path.display()));
-    }
-    let ext = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ext.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" => Ok(()),
-        _ => Err(format!(
-            "unsupported image type `{ext}` (expected png/jpg/jpeg/gif/webp)"
-        )),
-    }
-}
-
-fn image_dest_filename(now_ms: u64, original: &Path) -> String {
-    let base = original
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("image");
-    let sanitized: String = base
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!("{now_ms}_{sanitized}")
-}
-
-fn sanitize_alt(alt: &str) -> String {
-    alt.replace(['\n', '\r'], " ")
-        .replace(']', ")")
-        .trim()
-        .to_string()
-}
-
-fn append_image_markdown(existing: &str, relative: &str, alt: &str) -> String {
-    let snippet = format!("![{}]({})", sanitize_alt(alt), relative);
-    if existing.is_empty() {
-        format!("{snippet}\n")
-    } else if existing.ends_with("\n\n") {
-        format!("{existing}{snippet}\n")
-    } else if existing.ends_with('\n') {
-        format!("{existing}\n{snippet}\n")
-    } else {
-        format!("{existing}\n\n{snippet}\n")
-    }
-}
-
 fn update_bounds_snapshot(view: &mut AppView, window: &Window) {
     let bounds = window.bounds();
     view.report.window.initial_bounds = Some([
@@ -2278,36 +2599,4 @@ mod tests {
         assert_eq!(note_summary("   ", 10), "");
     }
 
-    #[test]
-    fn validates_supported_image_extensions() {
-        let dir = std::env::temp_dir().join(format!("tips-test-{}", now_ms()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let png = dir.join("shot.PNG");
-        let txt = dir.join("notes.txt");
-        std::fs::write(&png, b"x").unwrap();
-        std::fs::write(&txt, b"x").unwrap();
-        assert!(validate_image_source(&png).is_ok());
-        assert!(validate_image_source(&txt).is_err());
-        assert!(validate_image_source(&dir).is_err());
-        assert!(validate_image_source(&dir.join("missing.png")).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn builds_image_filename_and_markdown() {
-        let name = image_dest_filename(1234, Path::new("/tmp/My Photo (1).png"));
-        assert_eq!(name, "1234_My_Photo__1_.png");
-        assert_eq!(
-            append_image_markdown("hello", "images/a.png", "a ] b"),
-            "hello\n\n![a ) b](images/a.png)\n"
-        );
-        assert_eq!(
-            append_image_markdown("# Title\n", "images/a.png", ""),
-            "# Title\n\n![](images/a.png)\n"
-        );
-        assert_eq!(
-            append_image_markdown("", "images/a.png", "alt"),
-            "![alt](images/a.png)\n"
-        );
-    }
 }

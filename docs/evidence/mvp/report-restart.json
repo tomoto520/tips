@@ -1,5 +1,5 @@
 {
-  "generated_at_ms": 1797511455973,
+  "generated_at_ms": 1797545976958,
   "gpui_version": "0.3.0",
   "ui_backend": "gpui-component 1.0.0 (Root + Theme + Textarea + Markdown TextView)",
   "theme": "dark",
@@ -62,7 +62,24 @@
   "tray": {
     "backend": "tray-icon 0.28 ksni",
     "initialized": false,
-    "error": "disabled by --no-tray"
+    "error": "disabled by --no-tray",
+    "menu_locale": "en",
+    "menu_items": [],
+    "refresh_count": 0
+  },
+  "images": {
+    "picker_attempts": 0,
+    "picker_selected": 0,
+    "picker_fallback": 0,
+    "last_picker_result": "",
+    "cleanup_runs": 0,
+    "removed_orphans": [],
+    "cleanup_errors": []
+  },
+  "autostart": {
+    "enabled": false,
+    "path": "/home/trae/.config/autostart/tips.desktop",
+    "error": null
   },
   "snap": {
     "threshold_px": 12.0,
@@ -77,7 +94,7 @@
   },
   "hotkey_events": [
     {
-      "timestamp_ms": 1797511455055,
+      "timestamp_ms": 1797545976105,
       "id": 589853,
       "state": "pressed",
       "count": 1

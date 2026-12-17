@@ -1,36 +1,43 @@
-[2026-12-17T12:43:42Z INFO  tips_app] SQLite ready: /workspace/tips-xlasy090/mvp-output/linux/data/tips.db schema v3 journal=wal fts5_compiled=true newly_applied=[AppliedMigration { version: 1, name: "init" }, AppliedMigration { version: 2, name: "add_pinned" }, AppliedMigration { version: 3, name: "add_todos_and_settings" }]
-[2026-12-17T12:43:42Z INFO  gpui_platform_linux::linux::x11::client] XInput version: 2.4, gesture support: true
-[2026-12-17T12:43:42Z ERROR gpui_platform_linux::linux::x11::client] Found no xinput mouse pointers.
-[2026-12-17T12:43:42Z INFO  gpui_platform_linux::linux::x11::client] x11: compositor present: true, gtk_frame_extents_supported: true
-[2026-12-17T12:43:42Z INFO  gpui_platform_linux::linux::x11::client] Using scale factor from Xft.dpi: 1
-[2026-12-17T12:43:42Z WARN  gpui::text_system] failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
-[2026-12-17T12:43:42Z INFO  tips_app] global hotkey registered: Ctrl+Alt+Space (id=589886)
-[2026-12-17T12:43:42Z INFO  gpui_platform_linux::linux::platform] activate is not implemented on Linux, ignoring the call
-[2026-12-17T12:43:42Z INFO  gpui_platform_linux::linux::x11::window] Using Visual { id: 77, colormap: 0, depth: 32 }
-[2026-12-17T12:43:42Z INFO  gpui_platform_linux::linux::x11::window] Creating colormap 31457282
-[2026-12-17T12:43:42Z INFO  gpui_renderer_wgpu::wgpu_context] Found 2 GPU adapter(s):
-[2026-12-17T12:43:42Z INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 19.1.7, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
-[2026-12-17T12:43:42Z INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 19.1.7, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
-[2026-12-17T12:43:42Z INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 19.1.7, 256 bits) (Vulkan)...
-[2026-12-17T12:43:42Z INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 19.1.7, 256 bits) (Vulkan)
-[2026-12-17T12:43:42Z INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 19.1.7, 256 bits)" (Vulkan)
-[2026-12-17T12:43:43Z INFO  tips_app::view] window chrome applied: platform=linux-x11 handle=Some("x11:0x1e00001") borderless=true topmost=true
-[2026-12-17T12:43:43Z INFO  tips_app::view] main window opened: bounds=Bounds { origin: Point { x: 100px, y: 100px }, size: Size { 380px × 680px } } report=Some("/workspace/tips-xlasy090/mvp-output/linux/report.json")
-[2026-12-17T12:43:43Z INFO  tips_app::view] startup restored: 2 note(s), 0 todo(s), selected=Some(2)
-[2026-12-17T12:43:43Z INFO  gpui_platform_linux::linux::x11::client] Refreshing every 16ms
-[2026-12-17T12:43:45Z INFO  tips_app::view] note created: id=3
-[2026-12-17T12:43:46Z INFO  tips_app::view] autosave: note 3 saved
-[2026-12-17T12:43:48Z INFO  tips_app::view] autosave: note 3 saved
-[2026-12-17T12:43:50Z INFO  tips_app::view] autosave: note 1 saved
-[2026-12-17T12:43:52Z INFO  tips_app::view] autosave: note 3 saved
-[2026-12-17T12:43:57Z INFO  tips_app::view] image inserted: images/1797511437253_test-image.png
-[2026-12-17T12:43:57Z INFO  tips_app::view] autosave: note 3 saved
-[2026-12-17T12:44:01Z INFO  tips_app::view] todo created: id=1
-[2026-12-17T12:44:01Z INFO  tips_app::view] todo created: id=2
-[2026-12-17T12:44:02Z INFO  tips_app::view] todo toggled: id=2 completed=true
-[2026-12-17T12:44:03Z INFO  tips_app::view] todo deleted: id=1
-[2026-12-17T12:44:04Z INFO  tips_app::view] locale switched to en
-[2026-12-17T12:44:05Z INFO  tips_app::view] theme switched to dark
-[2026-12-17T12:44:07Z INFO  tips_app::view] global hotkey updated: Ctrl+Alt+K
-[2026-12-17T12:44:08Z INFO  tips_app::view] global hotkey pressed (count=1)
-[2026-12-17T12:44:10Z INFO  tips_app::view] note deleted: id=3
+[2026-12-17T22:19:02Z INFO  tips_app] single-instance lock acquired: /workspace/tips-xlasy090/mvp-output/linux/data/tips.lock
+[2026-12-17T22:19:02Z INFO  tips_app] SQLite ready: /workspace/tips-xlasy090/mvp-output/linux/data/tips.db schema v3 journal=wal fts5_compiled=true newly_applied=[AppliedMigration { version: 1, name: "init" }, AppliedMigration { version: 2, name: "add_pinned" }, AppliedMigration { version: 3, name: "add_todos_and_settings" }]
+[2026-12-17T22:19:02Z INFO  gpui_platform_linux::linux::x11::client] XInput version: 2.4, gesture support: true
+[2026-12-17T22:19:02Z ERROR gpui_platform_linux::linux::x11::client] Found no xinput mouse pointers.
+[2026-12-17T22:19:02Z INFO  gpui_platform_linux::linux::x11::client] x11: compositor present: true, gtk_frame_extents_supported: true
+[2026-12-17T22:19:02Z INFO  gpui_platform_linux::linux::x11::client] Using scale factor from Xft.dpi: 1
+[2026-12-17T22:19:02Z WARN  gpui::text_system] failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+[2026-12-17T22:19:02Z INFO  tips_app] global hotkey registered: Ctrl+Alt+Space (id=589886)
+[2026-12-17T22:19:02Z INFO  gpui_platform_linux::linux::platform] activate is not implemented on Linux, ignoring the call
+[2026-12-17T22:19:02Z INFO  gpui_platform_linux::linux::x11::window] Using Visual { id: 77, colormap: 0, depth: 32 }
+[2026-12-17T22:19:02Z INFO  gpui_platform_linux::linux::x11::window] Creating colormap 31457282
+[2026-12-17T22:19:03Z INFO  gpui_renderer_wgpu::wgpu_context] Found 2 GPU adapter(s):
+[2026-12-17T22:19:03Z INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 19.1.7, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[2026-12-17T22:19:03Z INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 19.1.7, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[2026-12-17T22:19:03Z INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 19.1.7, 256 bits) (Vulkan)...
+[2026-12-17T22:19:03Z INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 19.1.7, 256 bits) (Vulkan)
+[2026-12-17T22:19:03Z INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 19.1.7, 256 bits)" (Vulkan)
+[2026-12-17T22:19:03Z INFO  tips_app::view] window chrome applied: platform=linux-x11 handle=Some("x11:0x1e00001") borderless=true topmost=true
+[2026-12-17T22:19:03Z INFO  tips_app::view] main window opened: bounds=Bounds { origin: Point { x: 100px, y: 100px }, size: Size { 380px × 680px } } report=Some("/workspace/tips-xlasy090/mvp-output/linux/report.json")
+[2026-12-17T22:19:03Z INFO  tips_app::view] startup restored: 2 note(s), 0 todo(s), selected=Some(2)
+[2026-12-17T22:19:03Z INFO  gpui_platform_linux::linux::x11::client] Refreshing every 16ms
+[2026-12-17T22:19:06Z INFO  tips_app::view] note created: id=3
+[2026-12-17T22:19:07Z INFO  tips_app::view] autosave: note 3 saved
+[2026-12-17T22:19:08Z INFO  tips_app::view] autosave: note 3 saved
+[2026-12-17T22:19:10Z INFO  tips_app::view] autosave: note 1 saved
+[2026-12-17T22:19:13Z INFO  tips_app::view] autosave: note 3 saved
+[2026-12-17T22:19:15Z ERROR rfd::backend::xdg_desktop_portal::portal] OpenFile failed: Some("org.freedesktop.DBus.Error.ServiceUnknown"): Some("The name org.freedesktop.portal.Desktop was not provided by any .service files")
+[2026-12-17T22:19:15Z WARN  rfd::backend::xdg_desktop_portal] Using zenity fallback
+[2026-12-17T22:19:15Z ERROR rfd::backend::xdg_desktop_portal] Failed to pick file with zenity: No such file or directory (os error 2)
+[2026-12-17T22:19:15Z INFO  tips_app::view] image picker returned no selection or was unavailable; opening fallback path dialog
+[2026-12-17T22:19:17Z INFO  tips_app::view] image inserted: images/1797545957991_test-image.png
+[2026-12-17T22:19:18Z INFO  tips_app::view] autosave: note 3 saved
+[2026-12-17T22:19:22Z INFO  tips_app::view] todo created: id=1
+[2026-12-17T22:19:22Z INFO  tips_app::view] todo created: id=2
+[2026-12-17T22:19:23Z INFO  tips_app::view] todo toggled: id=2 completed=true
+[2026-12-17T22:19:24Z INFO  tips_app::view] todo deleted: id=1
+[2026-12-17T22:19:25Z INFO  tips_app::view] locale switched to en
+[2026-12-17T22:19:26Z INFO  tips_app::view] theme switched to dark
+[2026-12-17T22:19:28Z INFO  tips_app::view] global hotkey updated: Ctrl+Alt+K
+[2026-12-17T22:19:29Z INFO  tips_app::view] global hotkey pressed (count=1)
+[2026-12-17T22:19:31Z INFO  tips_app::images] removed orphan image: 1797545957991_test-image.png
+[2026-12-17T22:19:31Z INFO  tips_app::view] orphan image cleanup after note 3: removed=["1797545957991_test-image.png"] kept=0 errors=[]
+[2026-12-17T22:19:31Z INFO  tips_app::view] note deleted: id=3

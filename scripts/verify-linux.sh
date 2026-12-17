@@ -395,6 +395,55 @@ else
   record "i18n skeleton (zh-CN active)" FAIL "see report.json i18n section"
 fi
 
+# --- Tray menu labels + dynamic refresh on language toggle ------------------
+tray_labels_ok() { # report expected_locale min_refresh -> true/false
+  python3 - "$1" "$2" "$3" <<'PY'
+import json, sys
+report = json.load(open(sys.argv[1]))
+tray = report["tray"]
+locale = sys.argv[2]
+expected = (
+    ["显示窗口", "新建笔记", "打开待办", "设置", "退出"]
+    if locale == "zh-CN"
+    else ["Show window", "New note", "Open todos", "Settings", "Quit"]
+)
+ok = (
+    tray["initialized"] is True
+    and tray["menu_locale"] == locale
+    and tray["menu_items"] == expected
+    and tray["refresh_count"] >= int(sys.argv[3])
+    and report["i18n"]["locale"] == locale
+)
+print("true" if ok else "false")
+PY
+}
+if [[ "$TRAY_INIT" == "true" ]]; then
+  if [[ "$(tray_labels_ok "$REPORT" "$LOCALE" 0)" == "true" ]]; then
+    record "tray menu labels (initial $LOCALE)" PASS "labels=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tray"]["menu_items"])' "$REPORT")"
+  else
+    record "tray menu labels (initial $LOCALE)" FAIL "see tray section in $REPORT"
+  fi
+  SWITCH_LOCALE="en"
+  if [[ "$LOCALE" != "zh-CN" ]]; then SWITCH_LOCALE="zh-CN"; fi
+  read -r CX CY <<< "$(xwin_xy "$MAIN")"
+  xdotool mousemove "$((CX + 328))" "$((CY + 45))" click 1 >/dev/null 2>&1 || true
+  sleep 0.9
+  cp "$REPORT" "$OUT/report-after-locale-switch.json"
+  STEP1_OK="$(tray_labels_ok "$REPORT" "$SWITCH_LOCALE" 1)"
+  xdotool mousemove "$((CX + 328))" "$((CY + 45))" click 1 >/dev/null 2>&1 || true
+  sleep 0.9
+  cp "$REPORT" "$OUT/report-after-locale-restore.json"
+  STEP2_OK="$(tray_labels_ok "$REPORT" "$LOCALE" 2)"
+  if [[ "$STEP1_OK" == "true" && "$STEP2_OK" == "true" ]]; then
+    record "tray menu dynamic refresh" PASS "toggled $LOCALE -> $SWITCH_LOCALE -> $LOCALE; labels + tooltip refreshed in place (refresh_count=$(jget "$REPORT" tray.refresh_count))"
+  else
+    record "tray menu dynamic refresh" FAIL "step1=$STEP1_OK step2=$STEP2_OK; see report-after-locale-*.json"
+  fi
+else
+  record "tray menu labels (initial $LOCALE)" FAIL "tray not initialized"
+  record "tray menu dynamic refresh" FAIL "tray not initialized"
+fi
+
 # --- Screenshot evidence ---------------------------------------------------
 if command -v scrot >/dev/null 2>&1; then
   scrot -o "$OUT/screenshot.png" >/dev/null 2>&1 || true

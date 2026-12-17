@@ -2,9 +2,11 @@
 # MVP Linux UI verification harness.
 #
 # Launches the real app on the current X display, drives the MVP UI with
-# xdotool (notes CRUD/autosave, markdown preview + image insert, todos,
-# language/theme/hotkey settings, startup recovery) and verifies SQLite state
-# and the JSON report. Raw logs, reports and screenshots go to --out.
+# xdotool (notes CRUD/autosave, markdown preview + rfd/fallback image insert,
+# orphan image cleanup, todos, language/theme/hotkey settings, startup
+# recovery) and verifies SQLite state and the JSON report. Also exercises the
+# single-instance guard, backup/export/autostart CLIs and a HiDPI 2x smoke run.
+# Raw logs, reports and screenshots go to --out.
 #
 # Requirements: X display (1364x1024, WM=xfwm4), xdotool, xwininfo, scrot,
 # python3, sqlite3 (python sqlite3 module is sufficient).
@@ -124,7 +126,7 @@ else
 fi
 if cargo test -p tips-app > "$OUT/app-tests.log" 2>&1; then
   APP_RESULT="$(grep -E '^test result:' "$OUT/app-tests.log" | head -1)"
-  record "app tests (hotkey binding, image markdown helpers)" PASS "$APP_RESULT"
+  record "app tests (picker/fallback, image import/cleanup, backup/export, autostart, single-instance)" PASS "$APP_RESULT"
 else
   record "app tests" FAIL "see $OUT/app-tests.log"
 fi
@@ -132,6 +134,19 @@ fi
 # --- Test fixture image ----------------------------------------------------
 TEST_IMG="$OUT/test-image.png"
 printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' | base64 -d > "$TEST_IMG"
+
+xwin_xy() { # window-id -> "x y"
+  xwininfo -id "$1" 2>/dev/null | awk '
+    /Absolute upper-left X/ {x=$NF}
+    /Absolute upper-left Y/ {y=$NF}
+    END {print x, y}'
+}
+xwin_wh() { # window-id -> "w h"
+  xwininfo -id "$1" 2>/dev/null | awk '
+    /^  Width:/ {w=$NF}
+    /^  Height:/ {h=$NF}
+    END {print w, h}'
+}
 
 DB="$OUT/data/tips.db"
 q() { python3 - "$DB" "$1" <<'PY'
@@ -219,8 +234,8 @@ fi
 # --- Image insert dialog ---------------------------------------------------
 click_rel 55 402    # Edit
 sleep 0.3
-click_rel 185 402   # Insert image
-sleep 0.6
+click_rel 185 402   # Insert image (rfd system picker -> fallback dialog in headless env)
+sleep 1.0
 shot "03-image-dialog"
 xdotool type --delay 10 "$TEST_IMG"
 sleep 0.2
@@ -237,6 +252,30 @@ if [[ "$IMG_ROW" == "1" && "$IMG_COPY" -ge 1 ]]; then
 else
   record "image insert (copy + markdown)" FAIL "markdown rows=$IMG_ROW copied=$IMG_COPY"
 fi
+PICKER_OK="$(python3 - "$REPORT" <<'PY'
+import json, sys
+im = json.load(open(sys.argv[1]))["images"]
+ok = (
+    im["picker_attempts"] >= 1
+    and im["picker_fallback"] >= 1
+    and im["last_picker_result"] in ("fallback", "imported-fallback")
+)
+print("true" if ok else "false")
+PY
+)"
+PICKER_STATE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"])' "$REPORT")"
+if [[ "$PICKER_OK" == "true" ]]; then
+  record "image picker: rfd attempted, fallback path dialog used" PASS "$PICKER_STATE"
+else
+  record "image picker fallback" FAIL "$PICKER_STATE"
+fi
+INSERTED_IMAGE="$(python3 - "$DB" <<'PY'
+import re, sqlite3, sys
+body = sqlite3.connect(sys.argv[1]).execute("SELECT body FROM notes WHERE id=3").fetchone()[0]
+match = re.search(r'!\[[^\]]*\]\((images/[^)]+)\)', body)
+print(match.group(1) if match else "")
+PY
+)"
 click_rel 105 402   # Preview again to render the image
 sleep 0.7
 shot "04-preview-with-image"
@@ -344,6 +383,24 @@ if [[ "$NOTE_REMAIN" == "0" && "$NOTES_TOTAL" == "2" ]]; then
 else
   record "notes: delete selected" FAIL "id3 rows=$NOTE_REMAIN total=$NOTES_TOTAL"
 fi
+ORPHAN_FILES="$(ls "$OUT/data/images" 2>/dev/null | wc -l | tr -d ' ')"
+CLEANUP_OK="$(python3 - "$REPORT" "$INSERTED_IMAGE" <<'PY'
+import json, sys
+im = json.load(open(sys.argv[1]))["images"]
+target = sys.argv[2].split("/")[-1] if sys.argv[2] else ""
+ok = (
+    im["cleanup_runs"] >= 1
+    and len(im["removed_orphans"]) >= 1
+    and (not target or target in im["removed_orphans"])
+)
+print("true" if ok else "false")
+PY
+)"
+if [[ "$ORPHAN_FILES" == "0" && "$CLEANUP_OK" == "true" ]]; then
+  record "image orphan cleanup on note delete" PASS "removed $INSERTED_IMAGE; images/ dir now empty"
+else
+  record "image orphan cleanup on note delete" FAIL "files=$ORPHAN_FILES cleanup_ok=$CLEANUP_OK inserted='$INSERTED_IMAGE'"
+fi
 shot "10-notes-after-delete"
 
 # --- Restart: startup recovery --------------------------------------------
@@ -396,6 +453,127 @@ PY
     record "hotkey restored after restart" FAIL "no event after restart for Ctrl+Alt+K"
   fi
   shot "11-restart-restored"
+fi
+# --- Single-instance guard (second launch against the same data dir) -------
+if kill -0 "$APP_PID" 2>/dev/null; then
+  DUP_OUT="$(timeout 10 "$BIN" --data-dir "$OUT/data" --no-tray --no-hotkey 2>&1)"
+  DUP_CODE=$?
+  if [[ "$DUP_CODE" == "3" && "$DUP_OUT" == *"already running"* ]]; then
+    record "single-instance guard" PASS "second launch exited 3: $(printf '%s' "$DUP_OUT" | head -1)"
+  else
+    record "single-instance guard" FAIL "exit=$DUP_CODE out=$DUP_OUT"
+  fi
+else
+  record "single-instance guard" FAIL "first instance not running"
+fi
+kill "$APP_PID" 2>/dev/null || true
+wait "$APP_PID" 2>/dev/null || true
+APP_PID=""
+sleep 0.4
+
+# --- Gap milestone CLIs: backup / export / autostart -----------------------
+BACKUP_DIR="$OUT/backup-test"
+if "$BIN" --data-dir "$OUT/data" --backup "$BACKUP_DIR" > "$OUT/backup.log" 2>&1; then
+  BACKUP_OK="$(python3 - "$BACKUP_DIR" <<'PY'
+import json, os, sqlite3, sys
+d = sys.argv[1]
+ok = os.path.isfile(os.path.join(d, "tips.db")) and os.path.isfile(os.path.join(d, "backup.json"))
+if ok:
+    con = sqlite3.connect(os.path.join(d, "tips.db"))
+    notes = con.execute("SELECT count(*) FROM notes").fetchone()[0]
+    todos = con.execute("SELECT count(*) FROM todos").fetchone()[0]
+    todos_done = con.execute("SELECT completed FROM todos").fetchone()[0]
+    ok = notes == 2 and todos == 1 and todos_done == 1
+print("true" if ok else "false")
+PY
+)"
+  if [[ "$BACKUP_OK" == "true" ]]; then
+    record "backup CLI (SQLite snapshot + manifest)" PASS "backup DB has 2 notes, 1 completed todo, backup.json present"
+  else
+    record "backup CLI (SQLite snapshot + manifest)" FAIL "backup contents unexpected; see $OUT/backup.log"
+  fi
+else
+  record "backup CLI (SQLite snapshot + manifest)" FAIL "exit nonzero; see $OUT/backup.log"
+fi
+
+EXPORT_DIR="$OUT/export-test"
+if "$BIN" --data-dir "$OUT/data" --export-notes "$EXPORT_DIR" > "$OUT/export.log" 2>&1; then
+  EXPORT_COUNT="$(ls "$EXPORT_DIR/notes" 2>/dev/null | wc -l | tr -d ' ')"
+  EXPORT_MD="$(grep -l '# Welcome to Tips' "$EXPORT_DIR"/notes/*.md 2>/dev/null | wc -l | tr -d ' ')"
+  if [[ "$EXPORT_COUNT" == "2" && "$EXPORT_MD" -ge 1 && -f "$EXPORT_DIR/export.json" ]]; then
+    record "export notes CLI (Markdown)" PASS "exported $EXPORT_COUNT notes with manifest"
+  else
+    record "export notes CLI (Markdown)" FAIL "count=$EXPORT_COUNT welcome_md=$EXPORT_MD"
+  fi
+else
+  record "export notes CLI (Markdown)" FAIL "exit nonzero; see $OUT/export.log"
+fi
+
+XDG_TEST="$OUT/xdg-config"
+AUTOSTART_FILE="$XDG_TEST/autostart/tips.desktop"
+if XDG_CONFIG_HOME="$XDG_TEST" "$BIN" --install-autostart > "$OUT/autostart.log" 2>&1 && [[ -f "$AUTOSTART_FILE" ]] && grep -q '^Exec=' "$AUTOSTART_FILE" && grep -q '\[Desktop Entry\]' "$AUTOSTART_FILE"; then
+  if XDG_CONFIG_HOME="$XDG_TEST" "$BIN" --remove-autostart >> "$OUT/autostart.log" 2>&1 && [[ ! -e "$AUTOSTART_FILE" ]]; then
+    record "autostart CLI (XDG .desktop install/remove)" PASS "created and removed $AUTOSTART_FILE"
+  else
+    record "autostart CLI (XDG .desktop install/remove)" FAIL "remove failed; see $OUT/autostart.log"
+  fi
+else
+  record "autostart CLI (XDG .desktop install/remove)" FAIL "install failed or desktop file missing; see $OUT/autostart.log"
+fi
+
+# --- HiDPI smoke test (GPUI_X11_SCALE_FACTOR=2) ----------------------------
+HIDPI_DIR="$OUT/hidpi"
+mkdir -p "$HIDPI_DIR"
+HIDPI_REPORT="$HIDPI_DIR/report.json"
+GPUI_X11_SCALE_FACTOR=2 setsid "$BIN" \
+  --data-dir "$HIDPI_DIR/data" \
+  --report "$HIDPI_REPORT" \
+  --main-bounds 60,40,380,480 \
+  --no-tray --no-hotkey --no-single-instance \
+  > "$HIDPI_DIR/app.log" 2>&1 < /dev/null &
+APP_PID=$!
+HIDPI_READY=0
+for _ in $(seq 1 60); do
+  sleep 0.5
+  if ! kill -0 "$APP_PID" 2>/dev/null; then break; fi
+  if [[ -f "$HIDPI_REPORT" ]] && [[ "$(jget "$HIDPI_REPORT" window.raw_handle 2>/dev/null || true)" == x11:0x* ]]; then
+    HIDPI_READY=1
+    break
+  fi
+done
+if [[ "$HIDPI_READY" == "1" ]]; then
+  sleep 2.2
+  HMAIN="$(jget "$HIDPI_REPORT" window.raw_handle | sed 's/^x11://')"
+  read -r HW HH <<< "$(xwin_wh "$HMAIN")"
+  BOUNDS_OK="$(python3 - "$HIDPI_REPORT" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+b = d["window"]["initial_bounds"]
+ok = (
+    b is not None
+    and abs(b[2] - 380.0) < 0.6
+    and abs(b[3] - 480.0) < 0.6
+    and not d["errors"]
+)
+print("true" if ok else "false")
+PY
+)"
+  if [[ "$HW" == "760" && "$HH" == "960" && "$BOUNDS_OK" == "true" ]]; then
+    record "HiDPI 2x (physical 760x960 for logical 380x480)" PASS "GPUI_X11_SCALE_FACTOR=2; logical bounds preserved, no errors"
+  else
+    record "HiDPI 2x (physical 760x960 for logical 380x480)" FAIL "physical=${HW}x${HH} logical_ok=$BOUNDS_OK"
+  fi
+  xdotool windowmove "$HMAIN" 5 5 >/dev/null 2>&1 || true
+  sleep 0.8
+  read -r SX SY <<< "$(xwin_xy "$HMAIN")"
+  if [[ "$SX" == "0" && "$SY" == "0" ]]; then
+    record "HiDPI 2x snap to screen origin" PASS "windowmove(5,5) -> physical 0,0"
+  else
+    record "HiDPI 2x snap to screen origin" FAIL "actual physical ${SX},${SY}"
+  fi
+  scrot -o -a "0,0,760,960" "$OUT/12-hidpi-2x.png" >/dev/null 2>&1 || true
+else
+  record "HiDPI 2x" FAIL "app did not start; see $HIDPI_DIR/app.log"
 fi
 kill "$APP_PID" 2>/dev/null || true
 wait "$APP_PID" 2>/dev/null || true

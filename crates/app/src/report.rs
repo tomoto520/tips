@@ -63,6 +63,27 @@ pub struct TrayReport {
     pub backend: String,
     pub initialized: bool,
     pub error: Option<String>,
+    pub menu_locale: String,
+    pub menu_items: Vec<String>,
+    pub refresh_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ImageReport {
+    pub picker_attempts: u32,
+    pub picker_selected: u32,
+    pub picker_fallback: u32,
+    pub last_picker_result: String,
+    pub cleanup_runs: u32,
+    pub removed_orphans: Vec<String>,
+    pub cleanup_errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct AutostartReport {
+    pub enabled: bool,
+    pub path: Option<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +132,8 @@ pub struct Report {
     pub i18n: I18nReport,
     pub hotkey: HotkeyReport,
     pub tray: TrayReport,
+    pub images: ImageReport,
+    pub autostart: AutostartReport,
     pub snap: SnapReport,
     pub hotkey_events: Vec<HotkeyEvent>,
     pub tray_events: u32,

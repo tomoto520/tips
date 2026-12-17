@@ -1,11 +1,12 @@
 [PASS] build — --no-build (using existing /workspace/tips-xlasy090/target/debug/tips-app)
-[PASS] core tests (SQLite migrations/CRUD/settings, snap, i18n) — test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
-[PASS] app tests (hotkey binding, image markdown helpers) — test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+[PASS] core tests (SQLite migrations/CRUD/settings, snap, i18n) — test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+[PASS] app tests (picker/fallback, image import/cleanup, backup/export, autostart, single-instance) — test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 [PASS] notes: create + edit + autosave — note id=3 persisted with title/body after debounce
 [PASS] notes: select from list + edit existing — note id=1 updated from list selection
 [PASS] notes: switch back to note via list — subsequent edit routed to note id=3
 [PASS] markdown preview mode — switched to preview without error (screenshot 02-markdown-preview.png)
 [PASS] image insert (copy + markdown) — copied 1 file(s) to data/images and appended markdown
+[PASS] image picker: rfd attempted, fallback path dialog used — {'picker_attempts': 1, 'picker_selected': 0, 'picker_fallback': 1, 'last_picker_result': 'imported-fallback', 'cleanup_runs': 0, 'removed_orphans': [], 'cleanup_errors': []}
 [PASS] todos: create two items — 2 todos persisted
 [PASS] todos: check completed — todo id=2 completed=1
 [PASS] todos: delete — todo id=1 removed; remaining 2:1
@@ -14,5 +15,12 @@
 [PASS] hotkey: rebind via settings — binding Ctrl+Alt+K persisted and registered
 [PASS] hotkey: new binding triggers event — Ctrl+Alt+K event count 0 -> 1
 [PASS] notes: delete selected — note id=3 removed; 2 notes remain
+[PASS] image orphan cleanup on note delete — removed images/1797545957991_test-image.png; images/ dir now empty
 [PASS] startup recovery (notes/todos/settings/theme/hotkey) — theme=dark locale=en hotkey=Ctrl+Alt+K registered, schema v3 newly_applied=[], todo 2:1 restored
 [PASS] hotkey restored after restart — persisted binding Ctrl+Alt+K triggered (0 -> 1)
+[PASS] single-instance guard — second launch exited 3: Tips is already running (data dir: /workspace/tips-xlasy090/mvp-output/linux/data)
+[PASS] backup CLI (SQLite snapshot + manifest) — backup DB has 2 notes, 1 completed todo, backup.json present
+[PASS] export notes CLI (Markdown) — exported 2 notes with manifest
+[PASS] autostart CLI (XDG .desktop install/remove) — created and removed /workspace/tips-xlasy090/mvp-output/linux/xdg-config/autostart/tips.desktop
+[PASS] HiDPI 2x (physical 760x960 for logical 380x480) — GPUI_X11_SCALE_FACTOR=2; logical bounds preserved, no errors
+[PASS] HiDPI 2x snap to screen origin — windowmove(5,5) -> physical 0,0

@@ -387,6 +387,28 @@ impl Database {
         Ok(())
     }
 
+    /// Write a consistent snapshot of the database to `dest` using SQLite's
+    /// `VACUUM INTO`. Any existing file at `dest` is replaced.
+    pub fn backup_to(&self, dest: &Path) -> Result<()> {
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating backup directory {}", parent.display()))?;
+        }
+        if dest.exists() {
+            std::fs::remove_file(dest)
+                .with_context(|| format!("removing existing backup {}", dest.display()))?;
+        }
+        let Some(dest_str) = dest.to_str() else {
+            bail!("backup path is not valid UTF-8: {}", dest.display());
+        };
+        self.conn
+            .execute("VACUUM INTO ?1", params![dest_str])
+            .with_context(|| format!("backing up database to {}", dest.display()))?;
+        Ok(())
+    }
+
     pub fn list_notes(&self) -> Result<Vec<Note>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, body, pinned FROM notes
@@ -505,7 +527,7 @@ mod tests {
                 .unwrap();
         }
 
-        let mut db = Database::open(&path).unwrap();
+        let db = Database::open(&path).unwrap();
         assert_eq!(db.schema_version().unwrap(), 3);
         let notes = db.list_notes().unwrap();
         assert_eq!(notes.len(), 1);
@@ -608,6 +630,35 @@ mod tests {
         assert!(db.delete_note(id).unwrap());
         assert!(db.get_note(id).unwrap().is_none());
         assert!(!db.delete_note(id).unwrap());
+    }
+
+    #[test]
+    fn backup_to_vacuum_into_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("source.db")).unwrap();
+        db.create_note("Backup me", "body with snap* words", true)
+            .unwrap();
+        db.create_todo("backup task").unwrap();
+        db.set_setting("language", "en").unwrap();
+        db.backup_to(&dir.path().join("nested").join("backup.db"))
+            .unwrap();
+        let backup = Database::open(&dir.path().join("nested").join("backup.db")).unwrap();
+        assert_eq!(backup.schema_version().unwrap(), 3);
+        assert_eq!(backup.integrity_check().unwrap(), "ok");
+        let notes = backup.list_notes().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].title, "Backup me");
+        assert!(notes[0].pinned);
+        assert_eq!(backup.list_todos().unwrap().len(), 1);
+        assert_eq!(
+            backup.get_setting("language").unwrap().as_deref(),
+            Some("en")
+        );
+        // Overwriting an existing file is supported.
+        db.backup_to(&dir.path().join("nested").join("backup.db"))
+            .unwrap();
+        let again = Database::open(&dir.path().join("nested").join("backup.db")).unwrap();
+        assert_eq!(again.list_notes().unwrap().len(), 1);
     }
 
     #[test]

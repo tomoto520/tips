@@ -1,11 +1,22 @@
-[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 1m 43s
-[1m[92m     Running[0m unittests src/main.rs (target/debug/build/tips-app/79017c1b250d6292/out/tips_app-79017c1b250d6292)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 12.89s
+[1m[92m     Running[0m unittests src/main.rs (target/debug/build/tips-app/395916ec30ccae19/out/tips_app-395916ec30ccae19)
 
-running 4 tests
-test view::tests::builds_image_filename_and_markdown ... ok
-test view::tests::note_summary_collapses_whitespace_and_truncates ... ok
+running 15 tests
+test autostart::tests::desktop_entry_contains_required_fields ... ok
+test autostart::tests::quotes_exec_paths_per_desktop_entry_rules ... ok
 test hotkey::tests::parses_and_canonicalizes_bindings ... ok
-test view::tests::validates_supported_image_extensions ... ok
+test autostart::tests::enable_and_disable_are_idempotent ... ok
+test images::tests::cleanup_removes_only_unreferenced_files ... ok
+test images::tests::import_copies_with_unique_names_and_rejects_non_images ... ok
+test images::tests::markdown_helpers_escape_alt_and_space_images ... ok
+test images::tests::referenced_images_cover_markdown_html_and_paths ... ok
+test picker::tests::detects_fallback_env_override ... ok
+test picker::tests::interprets_selected_and_missing_results ... ok
+test single_instance::tests::second_acquire_is_blocked_until_first_releases ... ok
+test view::tests::note_summary_collapses_whitespace_and_truncates ... ok
+test images::tests::delete_note_cleanup_keeps_shared_and_removes_exclusive_images ... ok
+test backup::tests::export_writes_markdown_and_only_referenced_images ... ok
+test backup::tests::backup_contains_consistent_database_images_and_manifest ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 

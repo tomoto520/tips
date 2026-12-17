@@ -2,16 +2,52 @@
 //!
 //! The ksni backend runs its D-Bus service on a worker thread and does not
 //! require a GTK main loop, avoiding a conflict with GPUI's X11 event loop.
+//! Menu items are kept alive on `TrayHandle` so labels and tooltip can be
+//! refreshed in place when the UI language changes.
 
-use tray_icon::menu::{Menu, MenuItem};
+use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use tips_core::i18n::I18n;
 
 pub const MENU_SHOW_ID: &str = "tips.show";
+pub const MENU_NEW_NOTE_ID: &str = "tips.new_note";
+pub const MENU_TODOS_ID: &str = "tips.todos";
+pub const MENU_SETTINGS_ID: &str = "tips.settings";
 pub const MENU_QUIT_ID: &str = "tips.quit";
 
 pub struct TrayHandle {
-    _inner: TrayIcon,
+    inner: TrayIcon,
+    show: MenuItem,
+    new_note: MenuItem,
+    todos: MenuItem,
+    settings: MenuItem,
+    quit: MenuItem,
+}
+
+impl TrayHandle {
+    /// Refresh all menu labels and the tooltip for the given locale.
+    pub fn refresh_labels(&mut self, i18n: &I18n) -> Result<(), String> {
+        self.show.set_text(i18n.t("tray.menu.show"));
+        self.new_note.set_text(i18n.t("tray.menu.new_note"));
+        self.todos.set_text(i18n.t("tray.menu.todos"));
+        self.settings.set_text(i18n.t("tray.menu.settings"));
+        self.quit.set_text(i18n.t("tray.menu.quit"));
+        self.inner
+            .set_tooltip(Some(i18n.t("tray.tooltip")))
+            .map_err(|err| format!("{err}"))?;
+        Ok(())
+    }
+
+    /// Current labels in menu order (for reports and diagnostics).
+    pub fn labels(&self) -> Vec<String> {
+        vec![
+            self.show.text(),
+            self.new_note.text(),
+            self.todos.text(),
+            self.settings.text(),
+            self.quit.text(),
+        ]
+    }
 }
 
 /// Create the tray icon. Any failure is returned as the raw backend error so
@@ -21,8 +57,12 @@ pub fn create_tray(i18n: &I18n) -> Result<TrayHandle, String> {
 
     let menu = Menu::new();
     let show = MenuItem::with_id(MENU_SHOW_ID, i18n.t("tray.menu.show"), true, None);
+    let new_note = MenuItem::with_id(MENU_NEW_NOTE_ID, i18n.t("tray.menu.new_note"), true, None);
+    let todos = MenuItem::with_id(MENU_TODOS_ID, i18n.t("tray.menu.todos"), true, None);
+    let settings = MenuItem::with_id(MENU_SETTINGS_ID, i18n.t("tray.menu.settings"), true, None);
+    let separator = PredefinedMenuItem::separator();
     let quit = MenuItem::with_id(MENU_QUIT_ID, i18n.t("tray.menu.quit"), true, None);
-    menu.append_items(&[&show, &quit])
+    menu.append_items(&[&show, &new_note, &todos, &settings, &separator, &quit])
         .map_err(|err| format!("building tray menu: {err}"))?;
 
     let tray = TrayIconBuilder::new()
@@ -33,7 +73,14 @@ pub fn create_tray(i18n: &I18n) -> Result<TrayHandle, String> {
         .build()
         .map_err(|err| format!("{err}"))?;
 
-    Ok(TrayHandle { _inner: tray })
+    Ok(TrayHandle {
+        inner: tray,
+        show,
+        new_note,
+        todos,
+        settings,
+        quit,
+    })
 }
 
 fn build_icon() -> Result<Icon, String> {

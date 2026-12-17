@@ -1,8 +1,13 @@
 //! Tips — M0 technical validation app (GPUI 0.3.0).
 
+mod autostart;
+mod backup;
 mod hotkey;
+mod images;
+mod picker;
 mod platform;
 mod report;
+mod single_instance;
 mod tray;
 mod view;
 
@@ -43,6 +48,11 @@ struct Args {
     peer_bounds: Rect,
     no_tray: bool,
     no_hotkey: bool,
+    no_single_instance: bool,
+    install_autostart: bool,
+    remove_autostart: bool,
+    backup: Option<PathBuf>,
+    export_notes: Option<PathBuf>,
 }
 
 impl Default for Args {
@@ -60,6 +70,11 @@ impl Default for Args {
             peer_bounds: Rect::new(760.0, 220.0, 300.0, 220.0),
             no_tray: false,
             no_hotkey: false,
+            no_single_instance: false,
+            install_autostart: false,
+            remove_autostart: false,
+            backup: None,
+            export_notes: None,
         }
     }
 }
@@ -168,6 +183,17 @@ fn parse_args() -> Result<Args, String> {
             }
             "--no-tray" => args.no_tray = true,
             "--no-hotkey" => args.no_hotkey = true,
+            "--no-single-instance" => args.no_single_instance = true,
+            "--install-autostart" => args.install_autostart = true,
+            "--remove-autostart" => args.remove_autostart = true,
+            "--backup" => {
+                let value = iter.next().ok_or("--backup requires a directory")?;
+                args.backup = Some(PathBuf::from(value));
+            }
+            "--export-notes" => {
+                let value = iter.next().ok_or("--export-notes requires a directory")?;
+                args.export_notes = Some(PathBuf::from(value));
+            }
             "--help" | "-h" => {
                 println!(
                     "tips-app [options]\n\
@@ -182,7 +208,12 @@ fn parse_args() -> Result<Args, String> {
                        --main-bounds <x,y,w,h>   Main window bounds (default: 100,100,380,680)\n\
                        --peer-bounds <x,y,w,h>   Peer window bounds (default: 760,220,300,220)\n\
                        --no-tray                 Skip tray initialization\n\
-                       --no-hotkey               Skip global hotkey registration"
+                       --no-hotkey               Skip global hotkey registration\n\
+                       --no-single-instance      Disable the data-dir instance lock\n\
+                       --install-autostart       Write the Linux XDG autostart entry and exit\n\
+                       --remove-autostart        Remove the Linux XDG autostart entry and exit\n\
+                       --backup <DIR>            Back up SQLite + images + manifest to DIR and exit\n\
+                       --export-notes <DIR>      Export notes as Markdown + referenced images and exit"
                 );
                 std::process::exit(0);
             }
@@ -318,6 +349,98 @@ fn main() {
         }
     };
 
+    // Headless maintenance commands run before the single-instance lock so
+    // backups/exports can operate while the GUI app is open.
+    if args.install_autostart || args.remove_autostart {
+        let enabled = args.install_autostart;
+        match autostart::set_enabled(enabled) {
+            Ok(path) => println!(
+                "autostart {}: {}",
+                if enabled { "enabled" } else { "disabled" },
+                path.display()
+            ),
+            Err(err) => {
+                eprintln!("autostart error: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if let Some(dest) = &args.backup {
+        let db_path = args.data_dir.join("tips.db");
+        let db = match Database::open(&db_path) {
+            Ok(db) => db,
+            Err(err) => {
+                eprintln!("backup error: opening {}: {err:#}", db_path.display());
+                std::process::exit(1);
+            }
+        };
+        match backup::backup_data(&db, &args.data_dir, dest) {
+            Ok(summary) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&summary).unwrap_or_default()
+                );
+            }
+            Err(err) => {
+                eprintln!("backup error: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if let Some(dest) = &args.export_notes {
+        let db_path = args.data_dir.join("tips.db");
+        let db = match Database::open(&db_path) {
+            Ok(db) => db,
+            Err(err) => {
+                eprintln!("export error: opening {}: {err:#}", db_path.display());
+                std::process::exit(1);
+            }
+        };
+        match backup::export_notes(&db, &args.data_dir, dest) {
+            Ok(summary) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&summary).unwrap_or_default()
+                );
+            }
+            Err(err) => {
+                eprintln!("export error: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    // Single-instance guard: the advisory lock is released by the OS when the
+    // process exits, so a leftover lock file never blocks future launches.
+    let _instance_lock = if args.no_single_instance {
+        None
+    } else {
+        match single_instance::InstanceLock::acquire_in(&args.data_dir) {
+            Ok(lock) => {
+                log::info!("single-instance lock acquired: {}", lock.path().display());
+                Some(lock)
+            }
+            Err(single_instance::LockError::AlreadyRunning) => {
+                eprintln!(
+                    "Tips is already running (data dir: {})",
+                    args.data_dir.display()
+                );
+                log::error!(
+                    "another Tips instance already holds the lock in {}",
+                    args.data_dir.display()
+                );
+                std::process::exit(3);
+            }
+            Err(single_instance::LockError::Io(err)) => {
+                log::warn!("single-instance lock unavailable, continuing: {err}");
+                None
+            }
+        }
+    };
+
     let mut report = Report::new(UI_BACKEND);
     report.gpui_version = "0.3.0".to_string();
 
@@ -415,18 +538,25 @@ fn main() {
                     backend: TRAY_BACKEND.to_string(),
                     initialized: false,
                     error: Some("disabled by --no-tray".to_string()),
+                    menu_locale: effective_locale.code().to_string(),
+                    menu_items: Vec::new(),
+                    refresh_count: 0,
                 },
             )
         } else {
             match tray::create_tray(&i18n) {
                 Ok(handle) => {
                     log::info!("tray initialized via {TRAY_BACKEND}");
+                    let labels = handle.labels();
                     (
                         Some(handle),
                         TrayReport {
                             backend: TRAY_BACKEND.to_string(),
                             initialized: true,
                             error: None,
+                            menu_locale: effective_locale.code().to_string(),
+                            menu_items: labels,
+                            refresh_count: 0,
                         },
                     )
                 }
@@ -438,6 +568,9 @@ fn main() {
                             backend: TRAY_BACKEND.to_string(),
                             initialized: false,
                             error: Some(err),
+                            menu_locale: effective_locale.code().to_string(),
+                            menu_items: Vec::new(),
+                            refresh_count: 0,
                         },
                     )
                 }
