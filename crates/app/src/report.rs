@@ -86,6 +86,32 @@ pub struct AutostartReport {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct InstanceReport {
+    pub lock_path: Option<String>,
+    pub ipc_endpoint: Option<String>,
+    pub ipc_ready: bool,
+    pub wake_requests: u32,
+    pub last_wake_ms: Option<u64>,
+    pub wake_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct BackupReport {
+    pub on_startup: bool,
+    pub daily: bool,
+    pub startup_backup: Option<String>,
+    pub daily_backup: Option<String>,
+    pub last_daily: Option<String>,
+    pub daily_skipped: bool,
+    pub restore_runs: u32,
+    pub last_restore_source: Option<String>,
+    pub last_restore_format: Option<String>,
+    pub last_restore_pre_backup: Option<String>,
+    pub last_restore_error: Option<String>,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SnapEvent {
     pub timestamp_ms: u64,
@@ -134,6 +160,8 @@ pub struct Report {
     pub tray: TrayReport,
     pub images: ImageReport,
     pub autostart: AutostartReport,
+    pub instance: InstanceReport,
+    pub backup: BackupReport,
     pub snap: SnapReport,
     pub hotkey_events: Vec<HotkeyEvent>,
     pub tray_events: u32,

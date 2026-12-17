@@ -1,0 +1,11 @@
+{
+  "source": "/workspace/tips-xlasy090/mvp-output/linux/restore-backup",
+  "format": "backup",
+  "schema_version": 3,
+  "notes": 2,
+  "todos": 1,
+  "images_restored": [
+    "restore-test.png"
+  ],
+  "pre_restore_backup": "/workspace/tips-xlasy090/mvp-output/linux/restore-src/backups/pre-restore-1797550318437"
+}

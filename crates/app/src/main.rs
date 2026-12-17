@@ -4,6 +4,7 @@ mod autostart;
 mod backup;
 mod hotkey;
 mod images;
+mod instance_ipc;
 mod picker;
 mod platform;
 mod report;
@@ -53,6 +54,8 @@ struct Args {
     remove_autostart: bool,
     backup: Option<PathBuf>,
     export_notes: Option<PathBuf>,
+    restore: Option<PathBuf>,
+    backup_schedule: Option<backup::BackupSchedule>,
 }
 
 impl Default for Args {
@@ -75,6 +78,8 @@ impl Default for Args {
             remove_autostart: false,
             backup: None,
             export_notes: None,
+            restore: None,
+            backup_schedule: None,
         }
     }
 }
@@ -194,6 +199,19 @@ fn parse_args() -> Result<Args, String> {
                 let value = iter.next().ok_or("--export-notes requires a directory")?;
                 args.export_notes = Some(PathBuf::from(value));
             }
+            "--restore" => {
+                let value = iter.next().ok_or("--restore requires a backup or export directory")?;
+                args.restore = Some(PathBuf::from(value));
+            }
+            "--backup-schedule" => {
+                let value = iter.next().ok_or("--backup-schedule requires off|startup|daily|both")?;
+                let schedule = backup::BackupSchedule::parse(&value).ok_or_else(|| {
+                    format!(
+                        "invalid --backup-schedule `{value}` (expected off, startup, daily or both)"
+                    )
+                })?;
+                args.backup_schedule = Some(schedule);
+            }
             "--help" | "-h" => {
                 println!(
                     "tips-app [options]\n\
@@ -209,11 +227,13 @@ fn parse_args() -> Result<Args, String> {
                        --peer-bounds <x,y,w,h>   Peer window bounds (default: 760,220,300,220)\n\
                        --no-tray                 Skip tray initialization\n\
                        --no-hotkey               Skip global hotkey registration\n\
-                       --no-single-instance      Disable the data-dir instance lock\n\
-                       --install-autostart       Write the Linux XDG autostart entry and exit\n\
-                       --remove-autostart        Remove the Linux XDG autostart entry and exit\n\
+                       --no-single-instance      Disable the data-dir instance lock and IPC wake\n\
+                       --install-autostart       Write the OS autostart entry and exit\n\
+                       --remove-autostart        Remove the OS autostart entry and exit\n\
                        --backup <DIR>            Back up SQLite + images + manifest to DIR and exit\n\
-                       --export-notes <DIR>      Export notes as Markdown + referenced images and exit"
+                       --export-notes <DIR>      Export notes as Markdown + referenced images and exit\n\
+                       --restore <DIR>           Validate and restore a backup or export dir (auto-backs up current data)\n\
+                       --backup-schedule <MODE>  Set scheduled backups: off|startup|daily|both (saved in settings) and exit"
                 );
                 std::process::exit(0);
             }
@@ -412,37 +432,131 @@ fn main() {
         }
         return;
     }
+    if let Some(schedule) = args.backup_schedule {
+        let db_path = args.data_dir.join("tips.db");
+        let db = match Database::open(&db_path) {
+            Ok(db) => db,
+            Err(err) => {
+                eprintln!(
+                    "backup schedule error: opening {}: {err:#}",
+                    db_path.display()
+                );
+                std::process::exit(1);
+            }
+        };
+        match backup::write_schedule(&db, schedule) {
+            Ok(()) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&schedule).unwrap_or_default()
+                );
+            }
+            Err(err) => {
+                eprintln!("backup schedule error: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if let Some(source) = &args.restore {
+        // Restore replaces database/images, so refuse to run while another
+        // instance holds the lock.
+        let _restore_lock = if args.no_single_instance {
+            None
+        } else {
+            match single_instance::InstanceLock::acquire_in(&args.data_dir) {
+                Ok(lock) => Some(lock),
+                Err(single_instance::LockError::AlreadyRunning) => {
+                    eprintln!(
+                        "restore error: Tips is already running (data dir: {}); close it before restoring",
+                        args.data_dir.display()
+                    );
+                    std::process::exit(1);
+                }
+                Err(single_instance::LockError::Io(err)) => {
+                    log::warn!("single-instance lock unavailable for restore, continuing: {err}");
+                    None
+                }
+            }
+        };
+        match backup::restore_data(source, &args.data_dir) {
+            Ok(summary) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&summary).unwrap_or_default()
+                );
+            }
+            Err(err) => {
+                eprintln!("restore error: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
 
     // Single-instance guard: the advisory lock is released by the OS when the
     // process exits, so a leftover lock file never blocks future launches.
-    let _instance_lock = if args.no_single_instance {
-        None
+    let (instance_lock_path, _instance_lock) = if args.no_single_instance {
+        (None, None)
     } else {
         match single_instance::InstanceLock::acquire_in(&args.data_dir) {
             Ok(lock) => {
                 log::info!("single-instance lock acquired: {}", lock.path().display());
-                Some(lock)
+                (Some(lock.path().display().to_string()), Some(lock))
             }
             Err(single_instance::LockError::AlreadyRunning) => {
-                eprintln!(
-                    "Tips is already running (data dir: {})",
-                    args.data_dir.display()
-                );
-                log::error!(
-                    "another Tips instance already holds the lock in {}",
-                    args.data_dir.display()
-                );
+                match instance_ipc::send_show_window(&args.data_dir) {
+                    Ok(()) => {
+                        eprintln!(
+                            "Tips is already running (data dir: {}); sent show-window",
+                            args.data_dir.display()
+                        );
+                        log::info!("sent show-window to the running instance");
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "Tips is already running (data dir: {}); show-window IPC failed: {err}",
+                            args.data_dir.display()
+                        );
+                        log::error!("failed to send show-window IPC: {err}");
+                    }
+                }
                 std::process::exit(3);
             }
             Err(single_instance::LockError::Io(err)) => {
                 log::warn!("single-instance lock unavailable, continuing: {err}");
-                None
+                (None, None)
             }
         }
     };
 
+    // IPC listener for `show-window` from later launches (only when this
+    // process actually owns the instance lock).
+    let mut ipc_start_error = None;
+    let instance_server = if _instance_lock.is_some() {
+        match instance_ipc::InstanceServer::start(&args.data_dir) {
+            Ok(server) => {
+                log::info!("instance IPC listening on {}", server.endpoint());
+                Some(server)
+            }
+            Err(err) => {
+                log::warn!("instance IPC unavailable: {err}");
+                ipc_start_error = Some(err);
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let mut report = Report::new(UI_BACKEND);
     report.gpui_version = "0.3.0".to_string();
+    report.instance.lock_path = instance_lock_path;
+    report.instance.ipc_ready = instance_server.is_some();
+    report.instance.ipc_endpoint = instance_server
+        .as_ref()
+        .map(|server| server.endpoint().to_string());
+    report.instance.wake_error = ipc_start_error;
 
     let db_path = args.data_dir.join("tips.db");
     let (db, db_report, db_error) = match init_database(&db_path) {
@@ -503,6 +617,31 @@ fn main() {
         .map(hotkey::canonical_binding)
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| hotkey::DEFAULT_BINDING.to_string());
+
+    // Configurable scheduled backups: optional on startup + once per UTC day.
+    let backup_outcome = backup::run_scheduled_backups(&db, &args.data_dir, &backup::today_key());
+    report.backup.on_startup = backup_outcome.schedule.on_startup;
+    report.backup.daily = backup_outcome.schedule.daily;
+    report.backup.startup_backup = backup_outcome
+        .startup_backup
+        .as_ref()
+        .map(|summary| summary.dest.clone());
+    report.backup.daily_backup = backup_outcome
+        .daily_backup
+        .as_ref()
+        .map(|summary| summary.dest.clone());
+    report.backup.last_daily = backup_outcome.last_daily.clone();
+    report.backup.daily_skipped = backup_outcome.daily_skipped;
+    if let Some(summary) = &backup_outcome.startup_backup {
+        log::info!("startup backup created: {}", summary.dest);
+    }
+    if let Some(summary) = &backup_outcome.daily_backup {
+        log::info!("daily backup created: {}", summary.dest);
+    }
+    if let Some(err) = &backup_outcome.error {
+        log::error!("scheduled backup failed: {err}");
+        report.errors.push(format!("backup: {err}"));
+    }
 
     let i18n = I18n::new(effective_locale);
     report.i18n = view::i18n_report(&i18n);
@@ -705,6 +844,7 @@ fn main() {
                     hotkey_reg,
                     initial_hotkey_binding,
                     tray_handle,
+                    instance_server,
                     db,
                     data_dir,
                     initial_theme,

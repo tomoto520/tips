@@ -25,6 +25,7 @@ use crate::autostart;
 use crate::backup;
 use crate::hotkey::HotkeyRegistration;
 use crate::images::{append_image_markdown, cleanup_orphan_images, import_image_file};
+use crate::instance_ipc::{InstanceServer, IpcCommand};
 use crate::picker::{self, PickOutcome};
 use crate::platform;
 use crate::report::{
@@ -69,7 +70,10 @@ pub struct AppView {
     hotkey_error: Option<String>,
     hotkey_saved_notice: bool,
     tray: Option<TrayHandle>,
+    instance_server: Option<InstanceServer>,
     autostart_enabled: bool,
+    backup_on_startup: bool,
+    backup_daily: bool,
     data_notice: Option<String>,
     data_error: Option<String>,
     db: Database,
@@ -122,6 +126,7 @@ impl AppView {
         hotkey: Option<HotkeyRegistration>,
         initial_hotkey_binding: String,
         tray: Option<TrayHandle>,
+        instance_server: Option<InstanceServer>,
         db: Database,
         data_dir: PathBuf,
         initial_theme: String,
@@ -164,6 +169,8 @@ impl AppView {
         report.snap.threshold_px = snap_threshold;
         report.snap.peer_bounds = peer_bounds.map(|r| [r.x, r.y, r.w, r.h]);
         report.theme = initial_theme.clone();
+        let backup_on_startup = report.backup.on_startup;
+        let backup_daily = report.backup.daily;
         let autostart_enabled = autostart::is_enabled();
         report.autostart = AutostartReport {
             enabled: autostart_enabled,
@@ -403,6 +410,33 @@ impl AppView {
                         view.report.tray_events += 1;
                         changed = true;
                     }
+                    // Second-instance wake requests over local IPC.
+                    let mut wake_requests = 0u32;
+                    if let Some(server) = view.instance_server.as_ref() {
+                        while let Ok(IpcCommand::ShowWindow) = server.try_recv() {
+                            wake_requests += 1;
+                        }
+                    }
+                    if wake_requests > 0 {
+                        log::info!(
+                            "instance IPC: show-window received (count={wake_requests})"
+                        );
+                        view.report.instance.wake_requests += wake_requests;
+                        view.report.instance.last_wake_ms = Some(now_ms());
+                        window.activate_window();
+                        match platform::show_and_focus(window) {
+                            Ok(()) => {
+                                view.report.instance.wake_error = None;
+                            }
+                            Err(err) => {
+                                let message = format!("{err:#}");
+                                log::error!("instance wake activation failed: {message}");
+                                view.report.instance.wake_error = Some(message.clone());
+                                view.report.errors.push(format!("instance wake: {message}"));
+                            }
+                        }
+                        changed = true;
+                    }
                     // Debounced autosave for the editor.
                     #[cfg(feature = "gpui-component-ui")]
                     if view.dirty
@@ -412,6 +446,28 @@ impl AppView {
                     {
                         view.flush_autosave(cx);
                         changed = true;
+                    }
+                    // Periodic daily backup check (about once a minute).
+                    if ticker.is_multiple_of(1500) {
+                        let outcome = backup::run_daily_backup_if_due(
+                            &view.db,
+                            &view.data_dir,
+                            &backup::today_key(),
+                        );
+                        view.report.backup.on_startup = outcome.schedule.on_startup;
+                        view.report.backup.daily = outcome.schedule.daily;
+                        view.report.backup.last_daily = outcome.last_daily.clone();
+                        if let Some(summary) = outcome.daily_backup {
+                            log::info!("daily backup created: {}", summary.dest);
+                            view.report.backup.daily_backup = Some(summary.dest);
+                            view.report.backup.daily_skipped = false;
+                            changed = true;
+                        }
+                        if let Some(err) = outcome.error {
+                            log::error!("daily backup failed: {err}");
+                            view.report.errors.push(format!("backup: {err}"));
+                            changed = true;
+                        }
                     }
                     // Periodically refresh the window bounds snapshot in the
                     // report so external verifiers can read where the app is.
@@ -445,7 +501,10 @@ impl AppView {
             hotkey_error: None,
             hotkey_saved_notice: false,
             tray,
+            instance_server,
             autostart_enabled,
+            backup_on_startup,
+            backup_daily,
             data_notice: None,
             data_error: None,
             db,
@@ -1216,6 +1275,107 @@ impl AppView {
         cx.notify();
     }
 
+    fn set_backup_schedule(&mut self, on_startup: bool, daily: bool, cx: &mut Context<Self>) {
+        let schedule = backup::BackupSchedule { on_startup, daily };
+        match backup::write_schedule(&self.db, schedule) {
+            Ok(()) => {
+                self.backup_on_startup = on_startup;
+                self.backup_daily = daily;
+                self.report.backup.on_startup = on_startup;
+                self.report.backup.daily = daily;
+                self.data_error = None;
+                log::info!("backup schedule updated: startup={on_startup} daily={daily}");
+            }
+            Err(err) => {
+                log::error!("backup schedule update failed: {err}");
+                self.data_notice = None;
+                self.data_error = Some(
+                    self.i18n
+                        .tf("settings.data.error", &[("error", &err)]),
+                );
+                self.report.errors.push(format!("backup schedule: {err}"));
+            }
+        }
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
+    }
+
+    fn run_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "gpui-component-ui")]
+        self.flush_autosave(cx);
+        let source = match backup::latest_restore_source(&self.data_dir) {
+            Ok(source) => source,
+            Err(err) => {
+                log::error!("restore unavailable: {err}");
+                self.data_notice = None;
+                self.data_error = Some(
+                    self.i18n
+                        .tf("settings.data.error", &[("error", &err)]),
+                );
+                self.report.backup.last_restore_error = Some(err.clone());
+                self.report.errors.push(format!("restore: {err}"));
+                self.report.write(self.report_path.as_deref());
+                cx.notify();
+                return;
+            }
+        };
+        match backup::restore_into_db(&mut self.db, &self.data_dir, &source) {
+            Ok(summary) => {
+                self.report.backup.restore_runs += 1;
+                self.report.backup.last_restore_source = Some(summary.source.clone());
+                self.report.backup.last_restore_format = Some(summary.format.clone());
+                self.report.backup.last_restore_pre_backup = summary.pre_restore_backup.clone();
+                self.report.backup.last_restore_error = None;
+                log::info!(
+                    "restore completed: format={} notes={} source={} pre_backup={:?}",
+                    summary.format,
+                    summary.notes,
+                    summary.source,
+                    summary.pre_restore_backup
+                );
+                self.reload_notes(cx);
+                self.reload_todos(cx);
+                self.selected_note_id = self.notes.first().map(|note| note.id);
+                #[cfg(feature = "gpui-component-ui")]
+                {
+                    self.note_mode = NoteMode::Edit;
+                    self.load_selected_note_into_inputs(window, cx);
+                }
+                #[cfg(not(feature = "gpui-component-ui"))]
+                let _ = window;
+                // Apply restored language/theme to the live UI.
+                if let Ok(Some(theme)) = self.db.get_setting("theme")
+                    && normalize_theme_name(&theme).is_some()
+                {
+                    self.set_theme(&theme, cx);
+                }
+                if let Ok(Some(lang)) = self.db.get_setting("language")
+                    && let Ok(locale) = lang.parse::<Locale>()
+                {
+                    self.set_locale(locale, window, cx);
+                }
+                let notes_count = summary.notes.to_string();
+                self.data_notice = Some(self.i18n.tf(
+                    "settings.restore.done",
+                    &[("notes", &notes_count), ("source", &summary.source)],
+                ));
+                self.data_error = None;
+            }
+            Err(err) => {
+                log::error!("restore failed: {err}");
+                self.data_notice = None;
+                self.data_error = Some(
+                    self.i18n
+                        .tf("settings.data.error", &[("error", &err)]),
+                );
+                self.report.backup.last_restore_error = Some(err.clone());
+                self.report.errors.push(format!("restore: {err}"));
+            }
+        }
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
+    }
+
     #[cfg(not(feature = "gpui-component-ui"))]
     fn status_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
@@ -1303,7 +1463,7 @@ impl AppView {
         let content = match self.tab {
             Tab::Notes => self.render_notes(cx),
             Tab::Todos => self.render_todos(cx),
-            Tab::Settings => self.render_settings(cx),
+            Tab::Settings => self.render_settings(_window, cx),
         };
 
         let mut root = div()
@@ -1901,7 +2061,7 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_settings(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let background = cx.theme().background;
         let border = cx.theme().border;
         let muted_foreground = cx.theme().muted_foreground;
@@ -1925,7 +2085,12 @@ impl AppView {
         let data_label = self.i18n.t("settings.data");
         let backup_label = self.i18n.t("settings.backup");
         let export_label = self.i18n.t("settings.export");
+        let restore_label = self.i18n.t("settings.restore");
+        let backup_startup_label = self.i18n.t("settings.backup.startup");
+        let backup_daily_label = self.i18n.t("settings.backup.daily");
         let autostart_enabled = self.autostart_enabled;
+        let backup_on_startup = self.backup_on_startup;
+        let backup_daily = self.backup_daily;
         let data_notice = self.data_notice.clone();
         let data_error = self.data_error.clone();
 
@@ -2153,6 +2318,55 @@ impl AppView {
                                 this.run_export(cx)
                             })),
                     ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("settings-restore")
+                            .label(restore_label)
+                            .secondary()
+                            .compact()
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.run_restore(window, cx)
+                                },
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Checkbox::new("settings-backup-startup")
+                            .checked(backup_on_startup)
+                            .on_click(cx.listener(
+                                move |this, checked: &bool, _window, cx| {
+                                    this.set_backup_schedule(*checked, backup_daily, cx)
+                                },
+                            )),
+                    )
+                    .child(div().text_sm().child(backup_startup_label)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Checkbox::new("settings-backup-daily")
+                            .checked(backup_daily)
+                            .on_click(cx.listener(
+                                move |this, checked: &bool, _window, cx| {
+                                    this.set_backup_schedule(backup_on_startup, *checked, cx)
+                                },
+                            )),
+                    )
+                    .child(div().text_sm().child(backup_daily_label)),
             );
         if let Some(notice) = data_notice {
             data_card = data_card.child(

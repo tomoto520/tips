@@ -4,9 +4,10 @@ use anyhow::{Result, bail};
 use gpui::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, WS_BORDER,
-    WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    GetWindowLongPtrW, GWL_STYLE, HWND_TOPMOST, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WS_BORDER, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+    WS_SYSMENU, WS_THICKFRAME,
 };
 
 use super::ChromeInfo;
@@ -66,6 +67,27 @@ pub fn apply_borderless_and_topmost(window: &Window) -> Result<ChromeInfo> {
     }
     info.always_on_top_applied = true;
     Ok(info)
+}
+
+pub fn show_and_focus(window: &Window) -> Result<()> {
+    let hwnd = hwnd(window)?;
+    unsafe {
+        ShowWindow(hwnd as _, SW_RESTORE);
+        let ok = SetWindowPos(
+            hwnd as _,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        if ok == 0 {
+            bail!("SetWindowPos(HWND_TOPMOST) failed while waking window");
+        }
+        SetForegroundWindow(hwnd as _);
+    }
+    Ok(())
 }
 
 pub fn move_window(window: &Window, x: i32, y: i32) -> Result<()> {

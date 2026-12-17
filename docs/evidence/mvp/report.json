@@ -1,5 +1,5 @@
 {
-  "generated_at_ms": 1797545972201,
+  "generated_at_ms": 1797550311203,
   "gpui_version": "0.3.0",
   "ui_backend": "gpui-component 1.0.0 (Root + Theme + Textarea + Markdown TextView)",
   "theme": "dark",
@@ -87,13 +87,35 @@
     "last_picker_result": "imported-fallback",
     "cleanup_runs": 1,
     "removed_orphans": [
-      "1797545957991_test-image.png"
+      "1797550297158_test-image.png"
     ],
     "cleanup_errors": []
   },
   "autostart": {
     "enabled": false,
     "path": "/home/trae/.config/autostart/tips.desktop",
+    "error": null
+  },
+  "instance": {
+    "lock_path": "/workspace/tips-xlasy090/mvp-output/linux/data/tips.lock",
+    "ipc_endpoint": "/workspace/tips-xlasy090/mvp-output/linux/data/tips-ipc.sock",
+    "ipc_ready": true,
+    "wake_requests": 0,
+    "last_wake_ms": null,
+    "wake_error": null
+  },
+  "backup": {
+    "on_startup": false,
+    "daily": false,
+    "startup_backup": null,
+    "daily_backup": null,
+    "last_daily": null,
+    "daily_skipped": true,
+    "restore_runs": 0,
+    "last_restore_source": null,
+    "last_restore_format": null,
+    "last_restore_pre_backup": null,
+    "last_restore_error": null,
     "error": null
   },
   "snap": {
@@ -109,7 +131,7 @@
   },
   "hotkey_events": [
     {
-      "timestamp_ms": 1797545969511,
+      "timestamp_ms": 1797550308501,
       "id": 589853,
       "state": "pressed",
       "count": 1

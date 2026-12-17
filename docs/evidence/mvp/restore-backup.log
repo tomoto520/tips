@@ -1,0 +1,9 @@
+{
+  "dest": "/workspace/tips-xlasy090/mvp-output/linux/restore-backup",
+  "database": "/workspace/tips-xlasy090/mvp-output/linux/restore-backup/tips.db",
+  "notes": 2,
+  "todos": 1,
+  "images_copied": [
+    "restore-test.png"
+  ]
+}

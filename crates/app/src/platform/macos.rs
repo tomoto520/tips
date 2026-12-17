@@ -56,6 +56,17 @@ pub fn apply_borderless_and_topmost(window: &Window) -> Result<ChromeInfo> {
     apply(window, true)
 }
 
+pub fn show_and_focus(window: &Window) -> Result<()> {
+    let ns_window = ns_window(window)?;
+    unsafe {
+        let nil = std::ptr::null_mut::<AnyObject>();
+        let _: () = msg_send![ns_window, makeKeyAndOrderFront: nil];
+        let _: () = msg_send![ns_window, orderFrontRegardless];
+        let _: () = msg_send![ns_window, setLevel: NSFLOATING_WINDOW_LEVEL];
+    }
+    Ok(())
+}
+
 pub fn move_window(window: &Window, bounds: Bounds<Pixels>) -> Result<()> {
     let ns_window = ns_window(window)?;
     let scale = window.scale_factor();

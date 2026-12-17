@@ -1,0 +1,1 @@
+restore error: invalid backup database: schema v99 is newer than supported v3 in /workspace/tips-xlasy090/mvp-output/linux/bad-restore/tips.db

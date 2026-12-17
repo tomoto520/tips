@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy)]
@@ -39,10 +39,86 @@ pub const MIGRATIONS: &[Migration] = &[
     },
 ];
 
+/// Highest schema version this build understands. Backups claiming a newer
+/// version are rejected instead of being silently opened or upgraded.
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedMigration {
     pub version: u32,
     pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaValidation {
+    pub schema_version: u32,
+    pub integrity_check: String,
+}
+
+/// Validate a SQLite file before restoring from it: readable, integrity ok,
+/// known schema version and the tables required by that version present.
+/// Opens the file read-only so a rejected backup is never modified.
+pub fn validate_database_file(path: &Path) -> Result<SchemaValidation> {
+    if !path.is_file() {
+        bail!("database file not found: {}", path.display());
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .with_context(|| format!("opening database {} read-only", path.display()))?;
+    let integrity: String = conn
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .with_context(|| format!("running integrity_check on {}", path.display()))?;
+    if integrity != "ok" {
+        bail!("integrity_check failed for {}: {integrity}", path.display());
+    }
+    let has_migrations: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+            [],
+            |row| row.get(0),
+        )
+        .with_context(|| format!("reading schema_migrations from {}", path.display()))?;
+    if has_migrations == 0 {
+        bail!("missing schema_migrations table in {}", path.display());
+    }
+    let version: Option<u32> = conn.query_row(
+        "SELECT MAX(version) FROM schema_migrations",
+        [],
+        |row| row.get(0),
+    )?;
+    let schema_version = version.unwrap_or(0);
+    if schema_version == 0 {
+        bail!("invalid schema version 0 in {}", path.display());
+    }
+    if schema_version > CURRENT_SCHEMA_VERSION {
+        bail!(
+            "schema v{schema_version} is newer than supported v{CURRENT_SCHEMA_VERSION} in {}",
+            path.display()
+        );
+    }
+    let has_table = |name: &str| -> Result<bool> {
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            params![name],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    };
+    for required in ["notes"] {
+        if !has_table(required)? {
+            bail!("schema v{schema_version} is missing table `{required}`");
+        }
+    }
+    if schema_version >= 3 {
+        for required in ["todos", "settings"] {
+            if !has_table(required)? {
+                bail!("schema v{schema_version} is missing table `{required}`");
+            }
+        }
+    }
+    Ok(SchemaValidation {
+        schema_version,
+        integrity_check: integrity,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,6 +463,52 @@ impl Database {
         Ok(())
     }
 
+    /// Replace the contents of this open database with a validated snapshot
+    /// from `source` using SQLite's online backup API. Older schema versions
+    /// are upgraded with normal migrations after the copy.
+    pub fn restore_from_file(&mut self, source: &Path) -> Result<()> {
+        let validation = validate_database_file(source)?;
+        if validation.schema_version > CURRENT_SCHEMA_VERSION {
+            bail!(
+                "schema v{} is newer than supported v{CURRENT_SCHEMA_VERSION}",
+                validation.schema_version
+            );
+        }
+        let src = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .with_context(|| format!("opening restore source {}", source.display()))?;
+        {
+            let backup = rusqlite::backup::Backup::new(&src, &mut self.conn)
+                .with_context(|| format!("starting restore from {}", source.display()))?;
+            backup
+                .run_to_completion(64, Duration::from_millis(5), None)
+                .with_context(|| format!("restoring database from {}", source.display()))?;
+        }
+        drop(src);
+        // Keep WAL mode and migrate older snapshots to the current schema.
+        let _: String = self.conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        self.migrate().context("migrating restored database")?;
+        let integrity = self.integrity_check()?;
+        if integrity != "ok" {
+            bail!("restored database integrity_check failed: {integrity}");
+        }
+        Ok(())
+    }
+
+    /// Replace all notes (used when restoring a Markdown export). Todos and
+    /// settings are left untouched. FTS triggers keep the search index in sync.
+    pub fn replace_notes(&mut self, notes: &[(String, String)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM notes", [])?;
+        for (title, body) in notes {
+            tx.execute(
+                "INSERT INTO notes (title, body, pinned) VALUES (?1, ?2, 0)",
+                params![title, body],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Write a consistent snapshot of the database to `dest` using SQLite's
     /// `VACUUM INTO`. Any existing file at `dest` is replaced.
     pub fn backup_to(&self, dest: &Path) -> Result<()> {
@@ -696,6 +818,100 @@ mod tests {
         assert_eq!(db.get_setting("language").unwrap().as_deref(), Some("en"));
         db.set_setting("theme", "dark").unwrap();
         assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some("dark"));
+    }
+
+    #[test]
+    fn validate_database_file_checks_schema_and_integrity() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = dir.path().join("valid.db");
+        let db = Database::open(&valid).unwrap();
+        let validation = validate_database_file(&valid).unwrap();
+        assert_eq!(validation.schema_version, 3);
+        assert_eq!(validation.integrity_check, "ok");
+        assert_eq!(db.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+
+        // A snapshot claiming a newer schema version is rejected.
+        let newer = dir.path().join("newer.db");
+        db.backup_to(&newer).unwrap();
+        let newer_conn = Connection::open(&newer).unwrap();
+        newer_conn
+            .execute(
+                "INSERT INTO schema_migrations (version, name) VALUES (99, 'future')",
+                [],
+            )
+            .unwrap();
+        let err = validate_database_file(&newer).unwrap_err();
+        assert!(format!("{err:#}").contains("newer than supported"), "err={err:#}");
+
+        // Corrupt / non-SQLite files are rejected.
+        let broken = dir.path().join("broken.db");
+        std::fs::write(&broken, b"definitely not a sqlite database").unwrap();
+        assert!(validate_database_file(&broken).is_err());
+
+        // A database with a schema_migrations row but no required tables fails.
+        let empty = dir.path().join("empty.db");
+        let conn = Connection::open(&empty).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL);
+             INSERT INTO schema_migrations (version, name) VALUES (3, 'fake');",
+        )
+        .unwrap();
+        let err = validate_database_file(&empty).unwrap_err();
+        assert!(format!("{err:#}").contains("missing table"), "err={err:#}");
+    }
+
+    #[test]
+    fn restore_from_file_replaces_live_database_and_upgrades_old_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("source.db");
+        let source = Database::open(&source_path).unwrap();
+        source.create_note("Restored", "snap* keyword", true).unwrap();
+        source.create_todo("restored todo").unwrap();
+        source.set_setting("theme", "dark").unwrap();
+        drop(source);
+
+        let mut live = Database::open(&dir.path().join("live.db")).unwrap();
+        live.create_note("Old local", "should disappear", false).unwrap();
+        live.restore_from_file(&source_path).unwrap();
+        assert_eq!(live.schema_version().unwrap(), 3);
+        assert_eq!(live.integrity_check().unwrap(), "ok");
+        let notes = live.list_notes().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].title, "Restored");
+        assert!(live.search_notes("snap*").unwrap().iter().any(|n| n.title == "Restored"));
+        assert_eq!(live.list_todos().unwrap().len(), 1);
+        assert_eq!(live.get_setting("theme").unwrap().as_deref(), Some("dark"));
+
+        // A v2 snapshot restores and auto-migrates to v3.
+        let old_path = dir.path().join("v2.db");
+        {
+            let mut old = Database::open(&old_path).unwrap();
+            old.rollback_to(2).unwrap();
+            old.create_note("Legacy", "from v2", false).unwrap();
+        }
+        live.restore_from_file(&old_path).unwrap();
+        assert_eq!(live.schema_version().unwrap(), 3);
+        assert_eq!(live.list_notes().unwrap()[0].title, "Legacy");
+        assert!(live.create_todo("works after upgrade").unwrap() > 0);
+    }
+
+    #[test]
+    fn replace_notes_swaps_notes_and_keeps_settings_and_fts() {
+        let mut db = Database::open_in_memory().unwrap();
+        db.create_note("Remove me", "old body", false).unwrap();
+        db.create_todo("keep todo").unwrap();
+        db.set_setting("language", "en").unwrap();
+        db.replace_notes(&[
+            ("Imported one".to_string(), "body with restore*".to_string()),
+            ("Imported two".to_string(), "plain".to_string()),
+        ])
+        .unwrap();
+        let notes = db.list_notes().unwrap();
+        assert_eq!(notes.len(), 2);
+        assert!(notes.iter().any(|n| n.title == "Imported two"));
+        assert!(db.search_notes("restore*").unwrap().iter().any(|n| n.title == "Imported one"));
+        assert_eq!(db.list_todos().unwrap().len(), 1);
+        assert_eq!(db.get_setting("language").unwrap().as_deref(), Some("en"));
     }
 
     #[test]

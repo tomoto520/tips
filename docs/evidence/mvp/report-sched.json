@@ -1,0 +1,115 @@
+{
+  "generated_at_ms": 1797550320890,
+  "gpui_version": "0.3.0",
+  "ui_backend": "gpui-component 1.0.0 (Root + Theme + Textarea + Markdown TextView)",
+  "theme": "dark",
+  "window": {
+    "platform": "linux-x11",
+    "raw_handle": "x11:0x1e00001",
+    "borderless_requested": true,
+    "borderless_applied": true,
+    "always_on_top_requested": true,
+    "always_on_top_applied": true,
+    "initial_bounds": [
+      100.0,
+      100.0,
+      380.0,
+      680.0
+    ],
+    "chrome_error": null
+  },
+  "db": {
+    "path": "/workspace/tips-xlasy090/mvp-output/linux/data/tips.db",
+    "schema_version": 3,
+    "applied_migrations": [
+      {
+        "version": 1,
+        "name": "init"
+      },
+      {
+        "version": 2,
+        "name": "add_pinned"
+      },
+      {
+        "version": 3,
+        "name": "add_todos_and_settings"
+      }
+    ],
+    "newly_applied": [],
+    "journal_mode": "wal",
+    "foreign_keys": true,
+    "integrity_check": "ok",
+    "fts5_compiled": true,
+    "fts5_query": "snap*",
+    "fts5_hits": [
+      "Welcome to Tips"
+    ],
+    "note_count": 2,
+    "error": null
+  },
+  "i18n": {
+    "locale": "en",
+    "label": "English",
+    "title": "Tips — M0 Tech Spike",
+    "subtitle": "Borderless · Always on top · Snap · Hotkey · Tray · SQLite · i18n",
+    "missing_keys": []
+  },
+  "hotkey": {
+    "binding": "Ctrl+Alt+K",
+    "registered": false,
+    "error": "disabled by --no-hotkey"
+  },
+  "tray": {
+    "backend": "tray-icon 0.28 ksni",
+    "initialized": false,
+    "error": "disabled by --no-tray",
+    "menu_locale": "en",
+    "menu_items": [],
+    "refresh_count": 0
+  },
+  "images": {
+    "picker_attempts": 0,
+    "picker_selected": 0,
+    "picker_fallback": 0,
+    "last_picker_result": "",
+    "cleanup_runs": 0,
+    "removed_orphans": [],
+    "cleanup_errors": []
+  },
+  "autostart": {
+    "enabled": false,
+    "path": "/home/trae/.config/autostart/tips.desktop",
+    "error": null
+  },
+  "instance": {
+    "lock_path": "/workspace/tips-xlasy090/mvp-output/linux/data/tips.lock",
+    "ipc_endpoint": "/workspace/tips-xlasy090/mvp-output/linux/data/tips-ipc.sock",
+    "ipc_ready": true,
+    "wake_requests": 0,
+    "last_wake_ms": null,
+    "wake_error": null
+  },
+  "backup": {
+    "on_startup": true,
+    "daily": true,
+    "startup_backup": "/workspace/tips-xlasy090/mvp-output/linux/data/backups/1797550319001",
+    "daily_backup": "/workspace/tips-xlasy090/mvp-output/linux/data/backups/1797550319007",
+    "last_daily": "2026-12-17",
+    "daily_skipped": false,
+    "restore_runs": 0,
+    "last_restore_source": null,
+    "last_restore_format": null,
+    "last_restore_pre_backup": null,
+    "last_restore_error": null,
+    "error": null
+  },
+  "snap": {
+    "threshold_px": 12.0,
+    "screen_bounds": null,
+    "peer_bounds": null,
+    "events": []
+  },
+  "hotkey_events": [],
+  "tray_events": 0,
+  "errors": []
+}

@@ -1,0 +1,9 @@
+date: 2026-12-17T23:32:26Z
+$ cargo check -p tips-app --target x86_64-pc-windows-gnu
+    Checking tips-app v0.1.0 (/workspace/tips-xlasy090/crates/app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.04s
+$ cargo check -p tips-app --target x86_64-pc-windows-gnu --no-default-features --features fallback-ui
+    Checking tips-app v0.1.0 (/workspace/tips-xlasy090/crates/app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.81s
+$ cargo check -p tips-app --no-default-features --features fallback-ui
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.89s

@@ -10,7 +10,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     ClientMessageData, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask,
-    PropMode,
+    PropMode, StackMode,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -100,6 +100,35 @@ pub fn apply_borderless(window: &Window) -> Result<ChromeInfo> {
         borderless_applied: true,
         always_on_top_applied: false,
     })
+}
+
+pub fn show_and_focus(window: &Window) -> Result<()> {
+    let xid = x11_window(window)?;
+    let (conn, screen_num) = connect()?;
+    let root = conn.setup().roots[screen_num].root;
+    // Re-assert borderless + always-on-top, raise in the stacking order, then
+    // ask the WM to activate/unminimize via EWMH _NET_ACTIVE_WINDOW.
+    set_borderless(&conn, xid).context("re-applying _MOTIF_WM_HINTS")?;
+    set_above(&conn, screen_num, xid).context("re-applying _NET_WM_STATE_ABOVE")?;
+    let aux = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
+    conn.configure_window(xid, &aux)?
+        .check()
+        .context("raising X11 window")?;
+    let net_active_window = intern(&conn, "_NET_ACTIVE_WINDOW")?;
+    // EWMH: source indication=1 (application), timestamp=CurrentTime.
+    let data = ClientMessageData::from([1u32, 0, 0, 0, 0]);
+    let event = ClientMessageEvent::new(32, xid, net_active_window, data);
+    conn.send_event(
+        false,
+        root,
+        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+        event,
+    )?
+    .check()
+    .context("sending _NET_ACTIVE_WINDOW")?;
+    conn.flush().ok();
+    conn.sync().ok();
+    Ok(())
 }
 
 pub fn move_window(window: &Window, x: i32, y: i32) -> Result<()> {

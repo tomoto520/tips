@@ -1,6 +1,6 @@
 [PASS] build — --no-build (using existing /workspace/tips-xlasy090/target/debug/tips-app)
-[PASS] core tests (SQLite migrations/CRUD/settings, snap, i18n) — test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
-[PASS] app tests (picker/fallback, image import/cleanup, backup/export, autostart, single-instance) — test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+[PASS] core tests (SQLite migrations/CRUD/settings, snap, i18n) — test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+[PASS] app tests (picker/images, backup/restore/schedule, autostart, single-instance IPC) — test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
 [PASS] notes: create + edit + autosave — note id=3 persisted with title/body after debounce
 [PASS] notes: select from list + edit existing — note id=1 updated from list selection
 [PASS] notes: switch back to note via list — subsequent edit routed to note id=3
@@ -15,12 +15,22 @@
 [PASS] hotkey: rebind via settings — binding Ctrl+Alt+K persisted and registered
 [PASS] hotkey: new binding triggers event — Ctrl+Alt+K event count 0 -> 1
 [PASS] notes: delete selected — note id=3 removed; 2 notes remain
-[PASS] image orphan cleanup on note delete — removed images/1797545957991_test-image.png; images/ dir now empty
+[PASS] image orphan cleanup on note delete — removed images/1797550297158_test-image.png; images/ dir now empty
 [PASS] startup recovery (notes/todos/settings/theme/hotkey) — theme=dark locale=en hotkey=Ctrl+Alt+K registered, schema v3 newly_applied=[], todo 2:1 restored
 [PASS] hotkey restored after restart — persisted binding Ctrl+Alt+K triggered (0 -> 1)
-[PASS] single-instance guard — second launch exited 3: Tips is already running (data dir: /workspace/tips-xlasy090/mvp-output/linux/data)
+[PASS] single-instance guard + IPC wake — second launch exited 3, show-window delivered (wake_requests 0 -> 1), main window active
+[PASS] single-instance wake restores topmost window — window mapped (IsViewable) with _NET_WM_STATE_ABOVE
 [PASS] backup CLI (SQLite snapshot + manifest) — backup DB has 2 notes, 1 completed todo, backup.json present
 [PASS] export notes CLI (Markdown) — exported 2 notes with manifest
 [PASS] autostart CLI (XDG .desktop install/remove) — created and removed /workspace/tips-xlasy090/mvp-output/linux/xdg-config/autostart/tips.desktop
+[PASS] restore CLI (backup, schema validated, auto pre-backup, images) — restored 2 notes + todo + image; pre-restore copy contains mutated local data
+[PASS] restore rejects newer schema — schema v99 rejected before backup/mutation: restore error: invalid backup database: schema v99 is newer than supported v3 in /workspace/tips-xlasy090/mvp-output/linux/bad-restore/tips.db
+[PASS] restore CLI (export Markdown + referenced images) — restored 2 notes and referenced image from export dir; pre-restore backup kept
+[PASS] scheduled backups (startup + daily on first run) — config={
+  "on_startup": true,
+  "daily": true
+}; startup and daily backup dirs created, last_daily recorded
+[PASS] scheduled backups (daily skipped on same-day restart) — restart only added startup backup; counts 0 -> 2 -> 3
+[PASS] settings restore entry (UI button) — clicked Restore latest backup; report restore_runs>=1, pre-restore backup created, notes=2 (screenshot 13-settings-data.png)
 [PASS] HiDPI 2x (physical 760x960 for logical 380x480) — GPUI_X11_SCALE_FACTOR=2; logical bounds preserved, no errors
 [PASS] HiDPI 2x snap to screen origin — windowmove(5,5) -> physical 0,0

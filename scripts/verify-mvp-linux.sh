@@ -5,7 +5,8 @@
 # xdotool (notes CRUD/autosave, markdown preview + rfd/fallback image insert,
 # orphan image cleanup, todos, language/theme/hotkey settings, startup
 # recovery) and verifies SQLite state and the JSON report. Also exercises the
-# single-instance guard, backup/export/autostart CLIs and a HiDPI 2x smoke run.
+# single-instance guard + IPC wake, backup/export/restore/scheduled-backup/
+# autostart CLIs and a HiDPI 2x smoke run.
 # Raw logs, reports and screenshots go to --out.
 #
 # Requirements: X display (1364x1024, WM=xfwm4), xdotool, xwininfo, scrot,
@@ -126,7 +127,7 @@ else
 fi
 if cargo test -p tips-app > "$OUT/app-tests.log" 2>&1; then
   APP_RESULT="$(grep -E '^test result:' "$OUT/app-tests.log" | head -1)"
-  record "app tests (picker/fallback, image import/cleanup, backup/export, autostart, single-instance)" PASS "$APP_RESULT"
+  record "app tests (picker/images, backup/restore/schedule, autostart, single-instance IPC)" PASS "$APP_RESULT"
 else
   record "app tests" FAIL "see $OUT/app-tests.log"
 fi
@@ -454,17 +455,43 @@ PY
   fi
   shot "11-restart-restored"
 fi
-# --- Single-instance guard (second launch against the same data dir) -------
+# --- Single-instance guard + IPC wake (second launch against same data dir) -
 if kill -0 "$APP_PID" 2>/dev/null; then
+  MAIN2="$(jget "$REPORT2" window.raw_handle | sed 's/^x11://')"
+  IPC_READY="$(jget "$REPORT2" instance.ipc_ready 2>/dev/null || echo false)"
+  WAKE_BEFORE="$(jget "$REPORT2" instance.wake_requests 2>/dev/null || echo 0)"
+  xdotool windowminimize "$MAIN2" >/dev/null 2>&1 || true
+  sleep 0.5
   DUP_OUT="$(timeout 10 "$BIN" --data-dir "$OUT/data" --no-tray --no-hotkey 2>&1)"
   DUP_CODE=$?
-  if [[ "$DUP_CODE" == "3" && "$DUP_OUT" == *"already running"* ]]; then
-    record "single-instance guard" PASS "second launch exited 3: $(printf '%s' "$DUP_OUT" | head -1)"
+  WAKE_OK=0
+  WAKE_AFTER="$WAKE_BEFORE"
+  for _ in $(seq 1 30); do
+    sleep 0.25
+    WAKE_AFTER="$(jget "$REPORT2" instance.wake_requests 2>/dev/null || echo 0)"
+    if [[ "${WAKE_AFTER:-0}" -gt "${WAKE_BEFORE:-0}" ]]; then
+      WAKE_OK=1
+      break
+    fi
+  done
+  sleep 0.3
+  ACTIVE="$(xdotool getactivewindow 2>/dev/null || true)"
+  MAIN2_DEC="$(python3 -c 'import sys; print(int(sys.argv[1], 16))' "$MAIN2" 2>/dev/null || echo '')"
+  if [[ "$DUP_CODE" == "3" && "$DUP_OUT" == *"already running"* && "$IPC_READY" == "true" && "$WAKE_OK" == "1" && "$ACTIVE" == "$MAIN2_DEC" ]]; then
+    record "single-instance guard + IPC wake" PASS "second launch exited 3, show-window delivered (wake_requests $WAKE_BEFORE -> $WAKE_AFTER), main window active"
   else
-    record "single-instance guard" FAIL "exit=$DUP_CODE out=$DUP_OUT"
+    record "single-instance guard + IPC wake" FAIL "exit=$DUP_CODE ipc_ready=$IPC_READY wake=$WAKE_OK active='$ACTIVE' main='$MAIN2_DEC' out=$(printf '%s' "$DUP_OUT" | head -1)"
+  fi
+  WIN_STATE="$(xwininfo -id "$MAIN2" 2>/dev/null | awk '/Map State:/ {print $3}')"
+  ABOVE_COUNT="$(xprop -id "$MAIN2" _NET_WM_STATE 2>/dev/null | grep -c '_NET_WM_STATE_ABOVE' || true)"
+  if [[ "$WIN_STATE" == "IsViewable" && "$ABOVE_COUNT" -ge 1 ]]; then
+    record "single-instance wake restores topmost window" PASS "window mapped ($WIN_STATE) with _NET_WM_STATE_ABOVE"
+  else
+    record "single-instance wake restores topmost window" FAIL "map_state='$WIN_STATE' above_count=$ABOVE_COUNT"
   fi
 else
-  record "single-instance guard" FAIL "first instance not running"
+  record "single-instance guard + IPC wake" FAIL "first instance not running"
+  record "single-instance wake restores topmost window" FAIL "first instance not running"
 fi
 kill "$APP_PID" 2>/dev/null || true
 wait "$APP_PID" 2>/dev/null || true
@@ -519,6 +546,281 @@ if XDG_CONFIG_HOME="$XDG_TEST" "$BIN" --install-autostart > "$OUT/autostart.log"
   fi
 else
   record "autostart CLI (XDG .desktop install/remove)" FAIL "install failed or desktop file missing; see $OUT/autostart.log"
+fi
+
+# --- Restore CLI: backup format (schema check + pre-restore backup + images) -
+RESTORE_SRC="$OUT/restore-src"
+cp -a "$OUT/data" "$RESTORE_SRC"
+mkdir -p "$RESTORE_SRC/images"
+cp "$TEST_IMG" "$RESTORE_SRC/images/restore-test.png"
+python3 - "$RESTORE_SRC/tips.db" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("UPDATE notes SET body = body || '\n\n![restore](images/restore-test.png)' WHERE id = 1")
+con.commit()
+PY
+RESTORE_BACKUP="$OUT/restore-backup"
+if "$BIN" --data-dir "$RESTORE_SRC" --backup "$RESTORE_BACKUP" > "$OUT/restore-backup.log" 2>&1; then
+  python3 - "$RESTORE_SRC/tips.db" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("UPDATE notes SET title = 'MUTATED LOCAL' WHERE id = 1")
+con.execute("DELETE FROM todos")
+con.commit()
+PY
+  rm -f "$RESTORE_SRC"/images/*
+  if "$BIN" --data-dir "$RESTORE_SRC" --restore "$RESTORE_BACKUP" > "$OUT/restore.log" 2>&1; then
+    RESTORE_OK="$(python3 - "$OUT/restore.log" "$RESTORE_SRC" <<'PY'
+import json, os, sqlite3, sys
+log, data = sys.argv[1], sys.argv[2]
+try:
+    summary = json.load(open(log))
+except Exception as exc:
+    print("bad-json:%s" % exc)
+    raise SystemExit(0)
+con = sqlite3.connect(os.path.join(data, "tips.db"))
+notes = con.execute("SELECT count(*) FROM notes").fetchone()[0]
+todo = con.execute("SELECT completed FROM todos").fetchone()
+title1 = con.execute("SELECT title FROM notes WHERE id=1").fetchone()
+pre = summary.get("pre_restore_backup") or ""
+pre_ok = False
+if pre and os.path.isfile(os.path.join(pre, "tips.db")):
+    pcon = sqlite3.connect(os.path.join(pre, "tips.db"))
+    pre_title = pcon.execute("SELECT title FROM notes WHERE id=1").fetchone()
+    pre_ok = bool(pre_title and pre_title[0] == "MUTATED LOCAL")
+img_ok = os.path.isfile(os.path.join(data, "images", "restore-test.png"))
+ok = (
+    summary.get("format") == "backup"
+    and summary.get("schema_version") == 3
+    and summary.get("notes") == 2
+    and summary.get("todos") == 1
+    and "restore-test.png" in (summary.get("images_restored") or [])
+    and notes == 2
+    and todo == (1,)
+    and title1 == ("Welcome to Tips",)
+    and pre_ok
+    and img_ok
+)
+print("true" if ok else "summary=%s notes=%s todo=%s title1=%s pre_ok=%s img_ok=%s" % (summary, notes, todo, title1, pre_ok, img_ok))
+PY
+)"
+    if [[ "$RESTORE_OK" == "true" ]]; then
+      record "restore CLI (backup, schema validated, auto pre-backup, images)" PASS "restored 2 notes + todo + image; pre-restore copy contains mutated local data"
+    else
+      record "restore CLI (backup, schema validated, auto pre-backup, images)" FAIL "$RESTORE_OK"
+    fi
+  else
+    record "restore CLI (backup, schema validated, auto pre-backup, images)" FAIL "exit nonzero; see $OUT/restore.log"
+  fi
+else
+  record "restore CLI (backup, schema validated, auto pre-backup, images)" FAIL "fixture backup failed; see $OUT/restore-backup.log"
+fi
+
+# --- Restore CLI: reject a backup with a newer schema version --------------
+BAD_RESTORE="$OUT/bad-restore"
+cp -a "$RESTORE_BACKUP" "$BAD_RESTORE"
+python3 - "$BAD_RESTORE/tips.db" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("INSERT INTO schema_migrations(version, name) VALUES (99, 'future')")
+con.commit()
+PY
+PRE_DIRS_BEFORE="$(ls -d "$RESTORE_SRC"/backups/pre-restore-* 2>/dev/null | wc -l | tr -d ' ')"
+if "$BIN" --data-dir "$RESTORE_SRC" --restore "$BAD_RESTORE" > "$OUT/restore-bad.log" 2>&1; then
+  record "restore rejects newer schema" FAIL "restore unexpectedly succeeded"
+else
+  PRE_DIRS_AFTER="$(ls -d "$RESTORE_SRC"/backups/pre-restore-* 2>/dev/null | wc -l | tr -d ' ')"
+  TITLE_AFTER="$(python3 - "$RESTORE_SRC/tips.db" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+print(con.execute("SELECT title FROM notes WHERE id=1").fetchone()[0])
+PY
+)"
+  if grep -qi "schema v99 is newer than supported" "$OUT/restore-bad.log" && [[ "$TITLE_AFTER" == "Welcome to Tips" && "$PRE_DIRS_BEFORE" == "$PRE_DIRS_AFTER" ]]; then
+    record "restore rejects newer schema" PASS "schema v99 rejected before backup/mutation: $(head -1 "$OUT/restore-bad.log")"
+  else
+    record "restore rejects newer schema" FAIL "title='$TITLE_AFTER' pre_dirs=$PRE_DIRS_BEFORE->$PRE_DIRS_AFTER log=$(head -1 "$OUT/restore-bad.log")"
+  fi
+fi
+
+# --- Restore CLI: export Markdown directory ---------------------------------
+RESTORE_EXPORT="$OUT/restore-export"
+EXPORT_TARGET="$OUT/restore-export-target"
+cp -a "$OUT/data" "$EXPORT_TARGET"
+if "$BIN" --data-dir "$RESTORE_SRC" --export-notes "$RESTORE_EXPORT" > "$OUT/restore-export.log" 2>&1 \
+  && "$BIN" --data-dir "$EXPORT_TARGET" --restore "$RESTORE_EXPORT" > "$OUT/restore-from-export.log" 2>&1; then
+  EXPORT_RESTORE_OK="$(python3 - "$OUT/restore-from-export.log" "$EXPORT_TARGET" <<'PY'
+import json, os, sqlite3, sys
+summary = json.load(open(sys.argv[1]))
+data = sys.argv[2]
+con = sqlite3.connect(os.path.join(data, "tips.db"))
+notes = con.execute("SELECT count(*) FROM notes").fetchone()[0]
+img_ok = os.path.isfile(os.path.join(data, "images", "restore-test.png"))
+pre = summary.get("pre_restore_backup") or ""
+ok = (
+    summary.get("format") == "export"
+    and summary.get("notes") == 2
+    and summary.get("schema_version") == 3
+    and summary.get("pre_restore_backup") is not None
+    and os.path.isfile(os.path.join(pre, "tips.db"))
+    and notes == 2
+    and img_ok
+)
+print("true" if ok else "summary=%s notes=%s img_ok=%s" % (summary, notes, img_ok))
+PY
+)"
+  if [[ "$EXPORT_RESTORE_OK" == "true" ]]; then
+    record "restore CLI (export Markdown + referenced images)" PASS "restored 2 notes and referenced image from export dir; pre-restore backup kept"
+  else
+    record "restore CLI (export Markdown + referenced images)" FAIL "$EXPORT_RESTORE_OK"
+  fi
+else
+  record "restore CLI (export Markdown + referenced images)" FAIL "export/restore failed; see $OUT/restore-export.log / restore-from-export.log"
+fi
+
+# --- Scheduled backups: startup + daily (once per day) ---------------------
+SCHED_CFG="$( "$BIN" --data-dir "$OUT/data" --backup-schedule both 2>&1 )"
+SCHED_DIR_BEFORE="$(ls -d "$OUT/data"/backups/*/ 2>/dev/null | wc -l | tr -d ' ')"
+REPORT_SCHED="$OUT/report-sched.json"
+setsid "$BIN" \
+  --data-dir "$OUT/data" \
+  --report "$REPORT_SCHED" \
+  --no-tray --no-hotkey \
+  > "$OUT/app-sched.log" 2>&1 < /dev/null &
+APP_PID=$!
+if wait_ready "$REPORT_SCHED"; then
+  sleep 0.8
+  SCHED1_OK="$(python3 - "$REPORT_SCHED" "$OUT/data/tips.db" <<'PY'
+import datetime, json, os, sqlite3, sys
+report = json.load(open(sys.argv[1]))
+b = report["backup"]
+today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+con = sqlite3.connect(sys.argv[2])
+stored = con.execute("SELECT value FROM settings WHERE key='backup_last_daily'").fetchone()
+startup = b.get("startup_backup") or ""
+daily = b.get("daily_backup") or ""
+ok = (
+    b.get("on_startup") is True
+    and b.get("daily") is True
+    and bool(startup) and os.path.isfile(os.path.join(startup, "tips.db"))
+    and bool(daily) and os.path.isfile(os.path.join(daily, "tips.db"))
+    and b.get("last_daily") == today
+    and b.get("daily_skipped") is False
+    and stored == (today,)
+    and not b.get("error")
+)
+print("true" if ok else "backup=%s stored=%s today=%s" % (b, stored, today))
+PY
+)"
+  if [[ "$SCHED1_OK" == "true" ]]; then
+    record "scheduled backups (startup + daily on first run)" PASS "config=$SCHED_CFG; startup and daily backup dirs created, last_daily recorded"
+  else
+    record "scheduled backups (startup + daily on first run)" FAIL "$SCHED1_OK"
+  fi
+  kill "$APP_PID" 2>/dev/null || true
+  wait "$APP_PID" 2>/dev/null || true
+  APP_PID=""
+  sleep 0.5
+  SCHED_DIR_MID="$(ls -d "$OUT/data"/backups/*/ 2>/dev/null | wc -l | tr -d ' ')"
+  REPORT_SCHED2="$OUT/report-sched2.json"
+  setsid "$BIN" \
+    --data-dir "$OUT/data" \
+    --report "$REPORT_SCHED2" \
+    --no-tray --no-hotkey \
+    > "$OUT/app-sched2.log" 2>&1 < /dev/null &
+  APP_PID=$!
+  if wait_ready "$REPORT_SCHED2"; then
+    sleep 0.8
+    kill "$APP_PID" 2>/dev/null || true
+    wait "$APP_PID" 2>/dev/null || true
+    APP_PID=""
+    sleep 0.4
+    SCHED_DIR_AFTER="$(ls -d "$OUT/data"/backups/*/ 2>/dev/null | wc -l | tr -d ' ')"
+    SCHED2_OK="$(python3 - "$REPORT_SCHED2" "$SCHED_DIR_BEFORE" "$SCHED_DIR_MID" "$SCHED_DIR_AFTER" <<'PY'
+import json, os, sys
+report = json.load(open(sys.argv[1]))
+b = report["backup"]
+before, mid, after = (int(x) for x in sys.argv[2:5])
+startup = b.get("startup_backup") or ""
+daily = b.get("daily_backup")
+ok = (
+    b.get("on_startup") is True
+    and b.get("daily") is True
+    and bool(startup) and os.path.isfile(os.path.join(startup, "tips.db"))
+    and daily is None
+    and b.get("daily_skipped") is True
+    and not b.get("error")
+    and mid == before + 2
+    and after == mid + 1
+)
+print("true" if ok else "backup=%s counts=%s->%s->%s" % (b, before, mid, after))
+PY
+)"
+    if [[ "$SCHED2_OK" == "true" ]]; then
+      record "scheduled backups (daily skipped on same-day restart)" PASS "restart only added startup backup; counts $SCHED_DIR_BEFORE -> $SCHED_DIR_MID -> $SCHED_DIR_AFTER"
+    else
+      record "scheduled backups (daily skipped on same-day restart)" FAIL "$SCHED2_OK"
+    fi
+  else
+    record "scheduled backups (daily skipped on same-day restart)" FAIL "second run did not start; see $OUT/app-sched2.log"
+  fi
+else
+  record "scheduled backups (startup + daily on first run)" FAIL "app did not start; see $OUT/app-sched.log"
+  record "scheduled backups (daily skipped on same-day restart)" FAIL "first run failed"
+  kill "$APP_PID" 2>/dev/null || true
+  wait "$APP_PID" 2>/dev/null || true
+  APP_PID=""
+fi
+
+# --- Settings restore entry (real UI button) -------------------------------
+REPORT_UI_RESTORE="$OUT/report-ui-restore.json"
+setsid "$BIN" \
+  --data-dir "$OUT/data" \
+  --report "$REPORT_UI_RESTORE" \
+  --no-tray --no-hotkey \
+  > "$OUT/app-ui-restore.log" 2>&1 < /dev/null &
+APP_PID=$!
+if wait_ready "$REPORT_UI_RESTORE"; then
+  sleep 1.2
+  click_rel 285 96   # Settings tab
+  sleep 0.6
+  xdotool mousemove "$((WX + 190))" "$((WY + 560))" click --repeat 8 --delay 80 5 >/dev/null 2>&1 || true
+  sleep 0.6
+  shot "13-settings-data"
+  click_rel 126 554  # Restore latest backup
+  sleep 1.2
+  UI_RESTORE_OK="$(python3 - "$REPORT_UI_RESTORE" "$OUT/data/tips.db" <<'PY'
+import json, os, sqlite3, sys
+report = json.load(open(sys.argv[1]))
+b = report["backup"]
+pre = b.get("last_restore_pre_backup") or ""
+con = sqlite3.connect(sys.argv[2])
+notes = con.execute("SELECT count(*) FROM notes").fetchone()[0]
+ok = (
+    b.get("restore_runs", 0) >= 1
+    and b.get("last_restore_format") == "backup"
+    and bool(b.get("last_restore_source"))
+    and bool(pre) and os.path.isfile(os.path.join(pre, "tips.db"))
+    and b.get("last_restore_error") is None
+    and notes == 2
+)
+print("true" if ok else "backup=%s notes=%s" % (b, notes))
+PY
+)"
+  if [[ "$UI_RESTORE_OK" == "true" ]]; then
+    record "settings restore entry (UI button)" PASS "clicked Restore latest backup; report restore_runs>=1, pre-restore backup created, notes=2 (screenshot 13-settings-data.png)"
+  else
+    record "settings restore entry (UI button)" FAIL "$UI_RESTORE_OK"
+  fi
+  kill "$APP_PID" 2>/dev/null || true
+  wait "$APP_PID" 2>/dev/null || true
+  APP_PID=""
+  sleep 0.4
+else
+  record "settings restore entry (UI button)" FAIL "app did not start; see $OUT/app-ui-restore.log"
+  kill "$APP_PID" 2>/dev/null || true
+  wait "$APP_PID" 2>/dev/null || true
+  APP_PID=""
 fi
 
 # --- HiDPI smoke test (GPUI_X11_SCALE_FACTOR=2) ----------------------------

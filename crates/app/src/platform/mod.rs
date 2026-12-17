@@ -65,6 +65,28 @@ pub fn apply_borderless(window: &Window) -> Result<ChromeInfo> {
     }
 }
 
+/// Show, raise/keep on top and focus the main window (used when a second
+/// instance wakes the running app over local IPC).
+pub fn show_and_focus(window: &Window) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::show_and_focus(window)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::show_and_focus(window)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::show_and_focus(window)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = window;
+        anyhow::bail!("unsupported platform")
+    }
+}
+
 /// Move a window to `bounds.origin` (logical pixels). Size is left unchanged.
 pub fn move_window(window: &Window, bounds: Bounds<Pixels>) -> Result<()> {
     let scale = window.scale_factor();

@@ -1,20 +1,22 @@
-[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 3.69s
-[1m[92m     Running[0m unittests src/lib.rs (target/debug/build/tips-core/6f3f0b1939c8116d/out/tips_core-6f3f0b1939c8116d)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 3.46s
+[1m[92m     Running[0m unittests src/lib.rs (target/debug/build/tips-core/bf92794d9f9f69eb/out/tips_core-bf92794d9f9f69eb)
 
-running 25 tests
+running 28 tests
 test db::tests::fts5_search_and_triggers_stay_in_sync ... ok
 test db::tests::failed_migration_keeps_previous_version ... ok
 test db::tests::fresh_database_applies_all_migrations_and_enables_wal ... ok
 test db::tests::migrations_are_idempotent_on_reopen ... ok
+test db::tests::replace_notes_swaps_notes_and_keeps_settings_and_fts ... ok
+test db::tests::incremental_upgrade_from_v1_to_v2 ... ok
+test db::tests::backup_to_vacuum_into_roundtrip ... ok
 test db::tests::notes_update_delete_and_autosave_roundtrip ... ok
 test db::tests::settings_roundtrip_and_overwrite ... ok
-test db::tests::incremental_upgrade_from_v1_to_v2 ... ok
 test db::tests::todos_crud_and_ordering ... ok
-test db::tests::backup_to_vacuum_into_roundtrip ... ok
+test db::tests::rollback_scripts_revert_schema ... ok
 test i18n::tests::catalogs_have_key_parity ... ok
 test i18n::tests::falls_back_to_english_then_key ... ok
-test i18n::tests::parses_locale_aliases ... ok
 test i18n::tests::interpolates_placeholders ... ok
+test i18n::tests::parses_locale_aliases ... ok
 test i18n::tests::translates_and_switches_locale_at_runtime ... ok
 test snap::tests::aligns_edges_with_other_window ... ok
 test snap::tests::combines_screen_and_window_snap_on_different_axes ... ok
@@ -25,10 +27,11 @@ test snap::tests::snaps_adjacent_to_other_window_edges ... ok
 test snap::tests::snaps_to_screen_left_and_top_within_threshold ... ok
 test snap::tests::snaps_to_screen_right_and_bottom ... ok
 test snap::tests::threshold_boundary_is_inclusive ... ok
-test db::tests::rollback_scripts_revert_schema ... ok
 test db::tests::upgrade_from_v2_to_v3_preserves_notes ... ok
+test db::tests::restore_from_file_replaces_live_database_and_upgrades_old_schema ... ok
+test db::tests::validate_database_file_checks_schema_and_integrity ... ok
 
-test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
 
 [1m[92m   Doc-tests[0m tips_core
 

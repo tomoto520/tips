@@ -336,6 +336,49 @@ else
 fi
 grep -E "global hotkey" "$OUT/app.log" > "$OUT/hotkey.log" 2>&1 || true
 
+# --- Single-instance IPC wake ----------------------------------------------
+IPC_READY="$(jget "$REPORT" instance.ipc_ready 2>/dev/null || echo false)"
+WAKE_BEFORE="$(jget "$REPORT" instance.wake_requests 2>/dev/null || echo 0)"
+if [[ -n "$PEER" ]]; then
+  xdotool windowactivate "$PEER" >/dev/null 2>&1 || true
+  sleep 0.4
+fi
+DUP_OUT="$(timeout 10 "$BIN" --data-dir "$OUT/data" --no-tray --no-hotkey 2>&1)"
+DUP_CODE=$?
+WAKE_OK=0
+WAKE_AFTER="$WAKE_BEFORE"
+for _ in $(seq 1 30); do
+  sleep 0.25
+  WAKE_AFTER="$(jget "$REPORT" instance.wake_requests 2>/dev/null || echo 0)"
+  if [[ "${WAKE_AFTER:-0}" -gt "${WAKE_BEFORE:-0}" ]]; then
+    WAKE_OK=1
+    break
+  fi
+done
+sleep 0.3
+ACTIVE="$(xdotool getactivewindow 2>/dev/null || true)"
+MAIN_DEC="$(python3 -c 'import sys; print(int(sys.argv[1], 16))' "$MAIN" 2>/dev/null || echo '')"
+STACK_AFTER="$(xprop -root _NET_CLIENT_LIST_STACKING 2>/dev/null)"
+STACK_WAKE_OK="$(python3 - "$MAIN" "$PEER" "$STACK_AFTER" <<'PY'
+import sys
+main = int(sys.argv[1], 16)
+peer_hex = sys.argv[2]
+ids = [int(x, 16) for x in sys.argv[3].replace(",", " ").split() if x.startswith("0x")]
+ok = main in ids
+if peer_hex:
+    peer = int(peer_hex, 16)
+    ok = ok and peer in ids and ids.index(main) > ids.index(peer)
+else:
+    ok = ok and bool(ids) and ids[-1] == main
+print("true" if ok else "false")
+PY
+)"
+if [[ "$DUP_CODE" == "3" && "$DUP_OUT" == *"already running"* && "$IPC_READY" == "true" && "$WAKE_OK" == "1" && "$ACTIVE" == "$MAIN_DEC" && "$STACK_WAKE_OK" == "true" ]]; then
+  record "single-instance IPC wake" PASS "second launch exited 3; show-window delivered (wake_requests $WAKE_BEFORE -> $WAKE_AFTER), main active and above peer"
+else
+  record "single-instance IPC wake" FAIL "exit=$DUP_CODE ipc_ready=$IPC_READY wake=$WAKE_OK active='$ACTIVE' main='$MAIN_DEC' stack_ok=$STACK_WAKE_OK"
+fi
+
 # --- Tray ------------------------------------------------------------------
 TRAY_INIT="$(jget "$REPORT" tray.initialized 2>/dev/null || echo false)"
 TRAY_ERR="$(jget "$REPORT" tray.error 2>/dev/null || echo null)"
