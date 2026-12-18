@@ -5,3 +5,4 @@
 *.db-shm
 /m0-output/
 /mvp-output/
+/dist/

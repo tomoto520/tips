@@ -1,0 +1,36 @@
+date: 2026-12-18T00:36:01Z
+$ tar -tzf dist/tips-linux-x86_64.tar.gz
+tips-linux-x86_64/
+tips-linux-x86_64/README.md
+tips-linux-x86_64/tips-app
+tips-linux-x86_64/tips.desktop
+tips-linux-x86_64/tips.png
+tips-linux-x86_64/tips.svg
+$ ./tips-linux-x86_64/tips-app --help
+tips-app [options]
+
+Options:
+--data-dir <DIR>          SQLite data directory (default: XDG data dir)
+--locale <zh-CN|en>       UI language (default: saved setting or zh-CN)
+--theme <light|dark>      UI theme (default: saved setting or light)
+--report <FILE>           Write JSON verification report
+--peer-window             Open a second window as a snapping target
+--snap-threshold <PX>     Edge snap threshold in logical px (default: 12)
+--main-bounds <x,y,w,h>   Main window bounds (default: 100,100,380,680)
+--peer-bounds <x,y,w,h>   Peer window bounds (default: 760,220,300,220)
+--no-tray                 Skip tray initialization
+--no-hotkey               Skip global hotkey registration
+--no-single-instance      Disable the data-dir instance lock and IPC wake
+--install-autostart       Write the OS autostart entry and exit
+--remove-autostart        Remove the OS autostart entry and exit
+--backup <DIR>            Back up SQLite + images + manifest to DIR and exit
+--export-notes <DIR>      Export notes as Markdown + referenced images and exit
+--restore <DIR>           Validate and restore a backup or export dir (auto-backs up current data)
+--backup-schedule <MODE>  Set scheduled backups: off|startup|daily|both (saved in settings) and exit
+help_exit=0
+
+$ DISPLAY=:99 tips-app --data-dir ... --report ... --no-tray --no-hotkey --no-single-instance
+ui_backend: gpui-component 1.0.0 (Root + Theme + Textarea + Markdown TextView)
+window.raw_handle: x11:0x1e00001 borderless_applied: True always_on_top_applied: True
+db.schema_version: 3 db_path_exists: True
+errors: []

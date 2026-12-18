@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Tips
+Name[zh_CN]=Tips 笔记
+Comment=Quick notes, todos and Markdown preview
+Comment[zh_CN]=快捷笔记、待办与 Markdown 预览
+Exec=tips-app
+TryExec=tips-app
+Icon=tips
+Terminal=false
+Categories=Utility;Office;
+StartupNotify=true
+StartupWMClass=tips

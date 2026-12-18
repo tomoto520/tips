@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "Lightweight notes, todos and Markdown desktop app built with GPUI"
+readme = "../../README.md"
 
 [[bin]]
 name = "tips-app"
@@ -48,3 +50,17 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+
+[package.metadata.deb]
+maintainer = "Tips contributors <tips@localhost>"
+copyright = "2026, Tips contributors"
+section = "utils"
+priority = "optional"
+depends = "$auto"
+assets = [
+    ["target/release/tips-app", "usr/bin/", "755"],
+    ["../../assets/tips.desktop", "usr/share/applications/tips.desktop", "644"],
+    ["../../assets/icons/tips.png", "usr/share/icons/hicolor/256x256/apps/tips.png", "644"],
+    ["../../assets/icons/tips.svg", "usr/share/icons/hicolor/scalable/apps/tips.svg", "644"],
+    ["../../README.md", "usr/share/doc/tips/README.md", "644"],
+]
