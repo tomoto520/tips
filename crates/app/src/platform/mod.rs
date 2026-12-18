@@ -65,24 +65,45 @@ pub fn apply_borderless(window: &Window) -> Result<ChromeInfo> {
     }
 }
 
-/// Show, raise/keep on top and focus the main window (used when a second
-/// instance wakes the running app over local IPC).
-pub fn show_and_focus(window: &Window) -> Result<()> {
+/// Show, raise and focus the main window. When `pinned` is true the window
+/// stays in the topmost band; otherwise topmost is cleared before activation.
+pub fn show_and_focus(window: &Window, pinned: bool) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
-        linux::show_and_focus(window)
+        linux::show_and_focus(window, pinned)
     }
     #[cfg(target_os = "windows")]
     {
-        windows::show_and_focus(window)
+        windows::show_and_focus(window, pinned)
     }
     #[cfg(target_os = "macos")]
     {
-        macos::show_and_focus(window)
+        macos::show_and_focus(window, pinned)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
-        let _ = window;
+        let _ = (window, pinned);
+        anyhow::bail!("unsupported platform")
+    }
+}
+
+/// Toggle always-on-top at runtime (tray / settings / header pin / terminal).
+pub fn set_always_on_top(window: &Window, enabled: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::set_topmost(window, enabled)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::set_topmost(window, enabled)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::set_topmost(window, enabled)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (window, enabled);
         anyhow::bail!("unsupported platform")
     }
 }

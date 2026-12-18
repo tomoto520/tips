@@ -146,8 +146,9 @@ stop_app() {
   WID=""
 }
 
-start_app() { # name width height
+start_app() { # name [width] [height] [extra app args...]
   local name="$1" width="${2:-360}" height="${3:-680}"
+  shift 3 2>/dev/null || shift $#
   stop_app
   local dir="$OUT/sessions/$name"
   rm -rf "$dir"
@@ -157,7 +158,7 @@ start_app() { # name width height
   TIPS_FILE_PICKER=fallback "$BIN" \
     --data-dir "$DATA" --report "$REPORT" \
     --main-bounds "$WX,$WY,$width,$height" \
-    --no-tray --no-hotkey --no-single-instance \
+    --no-tray --no-hotkey --no-single-instance "$@" \
     > "$dir/app.log" 2>&1 < /dev/null &
   APP_PID=$!
   local raw=""
@@ -211,16 +212,27 @@ if start_app "s1-settings-360-en" 360 680; then
   sleep 0.5
   check_eq "s1 locale switches to English" "$(jget "$REPORT" i18n.locale)" "en"
   shot "01-settings-360-en"
-  click_rel 180 470 # "Show debug terminal" label (not just the indicator)
+  click_rel 150 564 # "Show debug terminal" label (not just the indicator)
   sleep 0.5
   check_eq "s1 checkbox label click toggles debug terminal" \
     "$(jget "$REPORT" ui.debug_terminal_enabled)" "true"
   shot "02-settings-checkbox-checked"
-  click_rel 180 470
+  wheel_down 180 300 2
   sleep 0.4
-  check_eq "s1 checkbox label click toggles back" \
+  click_rel 56 413
+  sleep 0.4
+  check_eq "s1 checkbox toggles debug terminal off again" \
     "$(jget "$REPORT" ui.debug_terminal_enabled)" "false"
-  click_rel 75 318 # "XL 18" wrapped onto the second font-button row
+  wheel_down 180 300 5
+  sleep 0.4
+  click_rel 272 224 # Theme: System (third button)
+  sleep 0.5
+  check_eq "s1 theme System persists selection" "$(jget "$REPORT" theme)" "system"
+  check_eq "s1 theme System resolves for current appearance" \
+    "$(jget "$REPORT" ui.resolved_theme)" "light"
+  click_rel 162 224 # Theme: Light
+  sleep 0.4
+  click_rel 75 324 # "XL 18" wrapped onto the second font-button row
   sleep 0.5
   check_eq "s1 wrapped XL font button is clickable at 360" \
     "$(jget "$REPORT" ui.font_size)" "18"
@@ -288,17 +300,20 @@ else
   record "s2 launch" FAIL "app failed to start"
 fi
 
-# --- Session 3: restore syncs live UI + report -----------------------------
-if start_app "s3-restore" 360 680; then
+# --- Session 3: restore syncs live UI + report (incl. prototype settings) --
+if start_app "s3-restore" 380 680; then
   python3 - "$DATA/tips.db" <<'PY'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
 for key, value in [
     ("font_size", "16"),
+    ("font_family", "serif"),
     ("opacity", "70"),
     ("debug_terminal", "1"),
     ("language", "en"),
     ("theme", "dark"),
+    ("pinned", "0"),
+    ("snap_enabled", "0"),
 ]:
     con.execute(
         "insert into settings(key,value) values(?,?) "
@@ -313,17 +328,23 @@ PY
   wheel_down 190 560 10
   sleep 0.5
   shot "09-restore-before"
-  click_rel 126 554
+  click_rel 126 554 # Restore latest backup
+  sleep 0.5
+  shot "09b-restore-confirm"
+  click_rel 304 380 # Confirm in dialog
   sleep 1.6
   check_eq "s3 restore applies theme" "$(jget "$REPORT" theme)" "dark"
   check_eq "s3 restore applies locale" "$(jget "$REPORT" i18n.locale)" "en"
   check_eq "s3 restore applies font size" "$(jget "$REPORT" ui.font_size)" "16"
   check_eq "s3 restore applies font rem size" "$(jget "$REPORT" ui.font_rem_size)" "18"
+  check_eq "s3 restore applies font family" "$(jget "$REPORT" ui.font_family)" "serif"
   check_eq "s3 restore applies opacity" "$(jget "$REPORT" ui.opacity_percent)" "70"
   check_eq "s3 restore applies debug terminal" \
     "$(jget "$REPORT" ui.debug_terminal_enabled)" "true"
   check_eq "s3 restore shows debug terminal" \
     "$(jget "$REPORT" ui.debug_terminal_visible)" "true"
+  check_eq "s3 restore applies pin state" "$(jget "$REPORT" ui.pinned)" "false"
+  check_eq "s3 restore applies auto-snap state" "$(jget "$REPORT" ui.snap_enabled)" "false"
   if [[ "$(jget "$REPORT" backup.restore_runs)" -ge 1 ]]; then
     record "s3 restore counter updated" PASS "restore_runs=$(jget "$REPORT" backup.restore_runs)"
   else
@@ -332,6 +353,132 @@ PY
   shot "10-restore-synced-360"
 else
   record "s3 launch" FAIL "app failed to start"
+fi
+
+# --- Session 3b: restore error state stays in confirmation dialog ----------
+if start_app "s3b-restore-error" 380 680; then
+  click_rel 292 95
+  sleep 0.4
+  wheel_down 190 560 10
+  sleep 0.5
+  click_rel 126 554
+  sleep 0.5
+  click_rel 304 380
+  sleep 0.8
+  err="$(jget "$REPORT" backup.last_restore_error)"
+  if [[ "$err" != "null" && -n "$err" ]]; then
+    record "s3b restore error surfaced in dialog" PASS "last_restore_error=$err"
+  else
+    record "s3b restore error surfaced in dialog" FAIL "last_restore_error=$err"
+  fi
+  shot "10b-restore-error"
+else
+  record "s3b launch" FAIL "app failed to start"
+fi
+
+# --- Session 3c: quick capture note/todo/draft + pin toggle ----------------
+if start_app "s3c-quick" 360 680; then
+  before_notes="$(db_get "$DATA/tips.db" 'select count(*) from notes')"
+  click_rel 209 42 # header Quick button
+  sleep 0.4
+  check_eq "s3c quick capture opens" "$(jget "$REPORT" ui.quick_capture_open)" "true"
+  shot "10c-quick-capture-note"
+  type_text "Quick note"
+  press_key shift+Return
+  sleep 0.15
+  type_text "second line"
+  press_key Return
+  sleep 0.8
+  check_eq "s3c quick note saves title+body and closes" \
+    "$(db_get "$DATA/tips.db" "select count(*) from notes where title='Quick note' and body='second line'")" "1"
+  check_eq "s3c note count increased" \
+    "$(db_get "$DATA/tips.db" 'select count(*) from notes')" "$((before_notes + 1))"
+
+  click_rel 209 42
+  sleep 0.4
+  click_rel 278 210 # Todo tab inside quick capture
+  sleep 0.4
+  shot "10d-quick-capture-todo"
+  type_text "Quick todo"
+  press_key Return
+  sleep 0.7
+  check_eq "s3c quick todo saves" \
+    "$(db_get "$DATA/tips.db" "select count(*) from todos where title='Quick todo'")" "1"
+
+  click_rel 209 42
+  sleep 0.4
+  type_text "Draft kept"
+  press_key Escape
+  sleep 0.4
+  check_eq "s3c Escape closes quick capture" \
+    "$(jget "$REPORT" ui.quick_capture_open)" "false"
+  click_rel 209 42
+  sleep 0.4
+  press_key Return
+  sleep 0.8
+  check_eq "s3c quick capture keeps draft across close/reopen" \
+    "$(db_get "$DATA/tips.db" "select count(*) from notes where title='Draft kept'")" "1"
+
+  click_rel 266 44 # header Pinned toggle
+  sleep 0.6
+  check_eq "s3c header pin toggle updates state" "$(jget "$REPORT" ui.pinned)" "false"
+  if xprop -id "$WID" _NET_WM_STATE 2>/dev/null | grep -q '_NET_WM_STATE_ABOVE'; then
+    record "s3c unpin clears X11 _NET_WM_STATE_ABOVE" FAIL "still above"
+  else
+    record "s3c unpin clears X11 _NET_WM_STATE_ABOVE" PASS "cleared"
+  fi
+  click_rel 266 44
+  sleep 0.6
+  if xprop -id "$WID" _NET_WM_STATE 2>/dev/null | grep -q '_NET_WM_STATE_ABOVE'; then
+    record "s3c re-pin restores X11 _NET_WM_STATE_ABOVE" PASS "above set"
+  else
+    record "s3c re-pin restores X11 _NET_WM_STATE_ABOVE" FAIL "not above"
+  fi
+else
+  record "s3c launch" FAIL "app failed to start"
+fi
+
+# --- Session 3d: terminal commands (theme/lang/font/opacity/pin/snap/size) -
+if start_app "s3d-terminal" 360 680 --debug-terminal; then
+  click_rel 180 648 # terminal input
+  sleep 0.3
+  for cmd in "theme system" "font serif" "opacity 80" "lang en" "pin off"; do
+    type_text "$cmd"
+    press_key Return
+    sleep 0.45
+  done
+  check_eq "s3d terminal theme system" "$(jget "$REPORT" theme)" "system"
+  check_eq "s3d terminal font serif" "$(jget "$REPORT" ui.font_family)" "serif"
+  check_eq "s3d terminal opacity 80" "$(jget "$REPORT" ui.opacity_percent)" "80"
+  check_eq "s3d terminal lang en" "$(jget "$REPORT" i18n.locale)" "en"
+  check_eq "s3d terminal pin off" "$(jget "$REPORT" ui.pinned)" "false"
+  shot "10e-terminal-commands"
+  type_text "size 500x560"
+  press_key Return
+  sleep 0.7
+  geom="$(xwininfo -id "$WID" 2>/dev/null | awk '/Width:/ {w=$2} /Height:/ {h=$2} END {print w "x" h}')"
+  check_eq "s3d terminal size resizes window" "$geom" "500x560"
+  type_text "snap left"
+  press_key Return
+  sleep 0.7
+  xpos="$(xwininfo -id "$WID" 2>/dev/null | awk '/Absolute upper-left X:/ {print $4}')"
+  check_eq "s3d terminal snap left docks to screen edge" "$xpos" "0"
+  type_text "snap ghost"
+  press_key Return
+  sleep 0.7
+  xpos2="$(xwininfo -id "$WID" 2>/dev/null | awk '/Absolute upper-left X:/ {print $4}')"
+  check_eq "s3d terminal snap ghost restores origin" "$xpos2" "$WX"
+  type_text "status"
+  press_key Return
+  sleep 0.4
+  if [[ "$(jget "$REPORT" ui.terminal_commands)" -ge 10 ]]; then
+    record "s3d terminal command counter" PASS "commands=$(jget "$REPORT" ui.terminal_commands)"
+  else
+    record "s3d terminal command counter" FAIL "commands=$(jget "$REPORT" ui.terminal_commands)"
+  fi
+  shot "10f-terminal-final"
+else
+  record "s3d launch" FAIL "app failed to start"
 fi
 
 # --- Session 4: closing window flushes pending autosave --------------------
@@ -360,13 +507,12 @@ fi
 
 # --- Session 5: keyboard focus for tabs and note cards ---------------------
 if start_app "s5-keyboard-tabs" 360 680; then
-  # Tab order from a fresh window: header language button, Notes, Todos, ...
-  press_key Tab
+  # Tab order from a fresh window: Quick, Pin, language, Notes, Todos, ...
+  for _ in 1 2 3 4 5; do
+    press_key Tab
+    sleep 0.15
+  done
   sleep 0.15
-  press_key Tab
-  sleep 0.15
-  press_key Tab
-  sleep 0.25
   shot "11-keyboard-focus-todos-tab"
   press_key Return
   sleep 0.5
@@ -378,8 +524,8 @@ else
 fi
 
 if start_app "s5-keyboard-cards" 360 680; then
-  # Fresh order: header, Notes, Todos, Settings, New, card 1, card 2.
-  for _ in 1 2 3 4 5 6 7; do
+  # Fresh order: Quick, Pin, language, Notes, Todos, Settings, New, card 1, card 2.
+  for _ in 1 2 3 4 5 6 7 8 9; do
     press_key Tab
     sleep 0.12
   done

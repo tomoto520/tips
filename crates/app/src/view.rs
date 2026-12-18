@@ -14,8 +14,9 @@ use gpui::AppContext as _;
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, CursorStyle, FontWeight, ImageSource,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render,
+    WindowAppearance,
     ResizeEdge, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, Window,
-    div, hsla, point, px, relative, rems,
+    div, hsla, point, px, relative, rems, size,
 };
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use tips_core::db::{Database, Note, Todo};
@@ -34,7 +35,8 @@ use crate::report::{
     AutostartReport, HotkeyEvent as ReportHotkeyEvent, Report, SnapEvent, now_ms,
 };
 use crate::tray::{
-    MENU_NEW_NOTE_ID, MENU_QUIT_ID, MENU_SETTINGS_ID, MENU_SHOW_ID, MENU_TODOS_ID, TrayHandle,
+    MENU_DEBUG_ID, MENU_PIN_ID, MENU_QUICK_NOTE_ID, MENU_QUICK_TODO_ID, MENU_QUIT_ID,
+    MENU_SETTINGS_ID, MENU_SHOW_ID, TrayHandle,
 };
 
 #[cfg(feature = "gpui-component-ui")]
@@ -49,21 +51,46 @@ use gpui_component::{
 };
 
 const AUTOSAVE_DELAY_MS: u64 = 450;
-const MIN_OPACITY_PERCENT: u32 = 60;
+const MIN_OPACITY_PERCENT: u32 = 70;
 const DEFAULT_OPACITY_PERCENT: u32 = 100;
 const OPACITY_STEP_PERCENT: u32 = 5;
 const DEFAULT_FONT_SIZE: u32 = 14;
-const FONT_SIZE_OPTIONS: [u32; 4] = [12, 14, 16, 18];
+const FONT_SIZE_OPTIONS: [u32; 4] = [13, 14, 16, 18];
 const WIDE_LAYOUT_MIN_WIDTH: f32 = 640.0;
 const MIN_WINDOW_WIDTH: f64 = 360.0;
 const MIN_WINDOW_HEIGHT: f64 = 480.0;
-const DEBUG_TERMINAL_LINES: usize = 8;
+const DEBUG_TERMINAL_LINES: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Notes,
     Todos,
     Settings,
+}
+
+impl Tab {
+    fn as_str(self) -> &'static str {
+        match self {
+            Tab::Notes => "notes",
+            Tab::Todos => "todos",
+            Tab::Settings => "settings",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuickKind {
+    Note,
+    Todo,
+}
+
+impl QuickKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            QuickKind::Note => "note",
+            QuickKind::Todo => "todo",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +127,7 @@ pub struct AppView {
     autosave_due: Option<Instant>,
     save_error: Option<String>,
     image_dialog_open: bool,
+    restore_dialog_open: bool,
     image_picker_pending: bool,
     image_error: Option<String>,
     snap_threshold: f64,
@@ -115,6 +143,10 @@ pub struct AppView {
     debug_terminal_forced: bool,
     opacity_percent: u32,
     font_size: u32,
+    font_family: String,
+    pinned: bool,
+    snap_enabled: bool,
+    resolved_theme: String,
     #[cfg(feature = "gpui-component-ui")]
     opacity_slider: gpui::Entity<SliderState>,
     #[cfg(feature = "gpui-component-ui")]
@@ -129,6 +161,16 @@ pub struct AppView {
     image_path_input: gpui::Entity<InputState>,
     #[cfg(feature = "gpui-component-ui")]
     image_alt_input: gpui::Entity<InputState>,
+    quick_open: bool,
+    quick_kind: QuickKind,
+    quick_draft_note: String,
+    quick_draft_todo: String,
+    #[cfg(feature = "gpui-component-ui")]
+    quick_note_input: gpui::Entity<TextareaState>,
+    #[cfg(feature = "gpui-component-ui")]
+    quick_todo_input: gpui::Entity<InputState>,
+    #[cfg(feature = "gpui-component-ui")]
+    term_input: gpui::Entity<InputState>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
 }
@@ -154,14 +196,31 @@ impl AppView {
         debug_terminal_forced: bool,
         keep_tasks: Vec<Task<()>>,
     ) -> Self {
+        let pinned = db
+            .get_setting("pinned")
+            .ok()
+            .flatten()
+            .map(|raw| parse_bool_setting(Some(&raw)))
+            .unwrap_or(true);
+        let snap_enabled = db
+            .get_setting("snap_enabled")
+            .ok()
+            .flatten()
+            .map(|raw| parse_bool_setting(Some(&raw)))
+            .unwrap_or(true);
         // Apply borderless + always-on-top chrome through raw-window-handle.
-        match platform::apply_borderless_and_topmost(window) {
+        let chrome_result = if pinned {
+            platform::apply_borderless_and_topmost(window)
+        } else {
+            platform::apply_borderless(window)
+        };
+        match chrome_result {
             Ok(info) => {
                 report.window.platform = info.platform.to_string();
                 report.window.raw_handle = info.raw_handle.clone();
                 report.window.borderless_requested = true;
                 report.window.borderless_applied = info.borderless_applied;
-                report.window.always_on_top_requested = true;
+                report.window.always_on_top_requested = pinned;
                 report.window.always_on_top_applied = info.always_on_top_applied;
                 log::info!(
                     "window chrome applied: platform={} handle={:?} borderless={} topmost={}",
@@ -196,12 +255,24 @@ impl AppView {
         let debug_terminal_enabled = parse_bool_setting(
             db.get_setting("debug_terminal").ok().flatten().as_deref(),
         );
+        let font_family = parse_font_family_setting(
+            db.get_setting("font_family").ok().flatten().as_deref(),
+        );
         window.set_rem_size(px(font_rem_size(font_size)));
         #[cfg(feature = "gpui-component-ui")]
         apply_component_font_size(font_size, cx);
+        let resolved_theme = resolve_theme_name(&initial_theme, cx);
+        let initial_theme_owned = initial_theme.clone();
+        #[cfg(feature = "gpui-component-ui")]
+        apply_component_theme(resolved_theme, cx);
         report.ui.opacity_percent = opacity_percent;
         report.ui.font_size = font_size;
         report.ui.font_rem_size = font_rem_size(font_size) as u32;
+        report.ui.font_family = font_family.to_string();
+        report.ui.pinned = pinned;
+        report.ui.snap_enabled = snap_enabled;
+        report.ui.resolved_theme = resolved_theme.to_string();
+        report.ui.quick_capture_kind = "note".to_string();
         report.ui.debug_terminal_enabled = debug_terminal_enabled;
         report.ui.debug_terminal_visible =
             debug_terminal_visible(debug_terminal_enabled, debug_terminal_forced);
@@ -268,13 +339,26 @@ impl AppView {
         });
 
         #[cfg(feature = "gpui-component-ui")]
-        let (title_input, editor, todo_input, hotkey_input, image_path_input, image_alt_input) = {
+        let (
+            title_input,
+            editor,
+            todo_input,
+            hotkey_input,
+            image_path_input,
+            image_alt_input,
+            quick_note_input,
+            quick_todo_input,
+            term_input,
+        ) = {
             let title_placeholder = i18n.t("notes.title_placeholder");
             let editor_placeholder = i18n.t("notes.editor_placeholder");
             let todo_placeholder = i18n.t("todos.placeholder");
             let hotkey_placeholder = i18n.t("settings.hotkey.placeholder");
             let image_path_placeholder = i18n.t("image.path_placeholder");
             let image_alt_placeholder = i18n.t("image.alt_placeholder");
+            let quick_note_placeholder = i18n.t("quick.placeholder.note");
+            let quick_todo_placeholder = i18n.t("quick.placeholder.todo");
+            let term_placeholder = i18n.t("debug_terminal.placeholder");
             let title_input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(title_placeholder)
@@ -299,6 +383,17 @@ impl AppView {
             let image_alt_input = cx.new(|cx| {
                 InputState::new(window, cx).placeholder(image_alt_placeholder)
             });
+            let quick_note_input = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder(quick_note_placeholder)
+                    .submit_on_enter(true)
+            });
+            let quick_todo_input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(quick_todo_placeholder)
+            });
+            let term_input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(term_placeholder)
+            });
             (
                 title_input,
                 editor,
@@ -306,6 +401,9 @@ impl AppView {
                 hotkey_input,
                 image_path_input,
                 image_alt_input,
+                quick_note_input,
+                quick_todo_input,
+                term_input,
             )
         };
 
@@ -381,6 +479,43 @@ impl AppView {
                     }
                 },
             ));
+            subscriptions.push(cx.subscribe_in(
+                &quick_note_input,
+                window,
+                |this, _input, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        this.quick_draft_note =
+                            this.quick_note_input.read(cx).value().to_string();
+                    }
+                    InputEvent::PressEnter { shift, .. } => {
+                        if !*shift {
+                            this.save_quick_note(window, cx);
+                        }
+                    }
+                    _ => {}
+                },
+            ));
+            subscriptions.push(cx.subscribe_in(
+                &quick_todo_input,
+                window,
+                |this, _input, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        this.quick_draft_todo =
+                            this.quick_todo_input.read(cx).value().to_string();
+                    }
+                    InputEvent::PressEnter { .. } => this.save_quick_todo(window, cx),
+                    _ => {}
+                },
+            ));
+            subscriptions.push(cx.subscribe_in(
+                &term_input,
+                window,
+                |this, _input, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.run_terminal_input(window, cx);
+                    }
+                },
+            ));
         }
 
         // Retry EWMH state after the window is mapped; some X11 WMs only apply
@@ -435,6 +570,8 @@ impl AppView {
                                 view.hotkey_count
                             );
                             view.wake_and_focus(window, "hotkey");
+                            #[cfg(feature = "gpui-component-ui")]
+                            view.toggle_quick_capture(window, cx);
                             changed = true;
                         }
                     }
@@ -447,26 +584,35 @@ impl AppView {
                             log::info!("tray menu: show");
                             view.wake_and_focus(window, "tray show");
                             changed = true;
-                        } else if event.id == MENU_NEW_NOTE_ID {
-                            log::info!("tray menu: new note");
-                            view.wake_and_focus(window, "tray new note");
+                        } else if event.id == MENU_QUICK_NOTE_ID {
+                            log::info!("tray menu: quick note");
+                            view.wake_and_focus(window, "tray quick note");
                             #[cfg(feature = "gpui-component-ui")]
-                            view.new_note(window, cx);
-                            #[cfg(not(feature = "gpui-component-ui"))]
-                            {
-                                view.tab = Tab::Notes;
-                                cx.notify();
-                            }
+                            view.open_quick_capture(QuickKind::Note, window, cx);
                             changed = true;
-                        } else if event.id == MENU_TODOS_ID {
-                            log::info!("tray menu: todos");
-                            view.wake_and_focus(window, "tray todos");
-                            view.set_tab(Tab::Todos, cx);
+                        } else if event.id == MENU_QUICK_TODO_ID {
+                            log::info!("tray menu: quick todo");
+                            view.wake_and_focus(window, "tray quick todo");
+                            #[cfg(feature = "gpui-component-ui")]
+                            view.open_quick_capture(QuickKind::Todo, window, cx);
+                            changed = true;
+                        } else if event.id == MENU_PIN_ID {
+                            let target = !view.pinned;
+                            log::info!("tray menu: pin -> {target}");
+                            view.set_pinned(target, window, cx);
                             changed = true;
                         } else if event.id == MENU_SETTINGS_ID {
                             log::info!("tray menu: settings");
                             view.wake_and_focus(window, "tray settings");
                             view.set_tab(Tab::Settings, cx);
+                            changed = true;
+                        } else if event.id == MENU_DEBUG_ID {
+                            log::info!("tray menu: debug terminal");
+                            view.wake_and_focus(window, "tray debug terminal");
+                            view.set_debug_terminal(true, cx);
+                            #[cfg(feature = "gpui-component-ui")]
+                            view.term_input
+                                .update(cx, |state, cx| state.focus(window, cx));
                             changed = true;
                         }
                     }
@@ -488,7 +634,7 @@ impl AppView {
                         view.report.instance.wake_requests += wake_requests;
                         view.report.instance.last_wake_ms = Some(now_ms());
                         window.activate_window();
-                        match platform::show_and_focus(window) {
+                        match platform::show_and_focus(window, view.pinned) {
                             Ok(()) => {
                                 view.report.instance.wake_error = None;
                             }
@@ -583,6 +729,7 @@ impl AppView {
             autosave_due: None,
             save_error: None,
             image_dialog_open: false,
+            restore_dialog_open: false,
             image_picker_pending: false,
             image_error: None,
             snap_threshold,
@@ -598,6 +745,10 @@ impl AppView {
             debug_terminal_forced,
             opacity_percent,
             font_size,
+            font_family: font_family.to_string(),
+            pinned,
+            snap_enabled,
+            resolved_theme: resolve_theme_name(&initial_theme_owned, cx).to_string(),
             #[cfg(feature = "gpui-component-ui")]
             opacity_slider,
             #[cfg(feature = "gpui-component-ui")]
@@ -612,6 +763,16 @@ impl AppView {
             image_path_input,
             #[cfg(feature = "gpui-component-ui")]
             image_alt_input,
+            quick_open: false,
+            quick_kind: QuickKind::Note,
+            quick_draft_note: String::new(),
+            quick_draft_todo: String::new(),
+            #[cfg(feature = "gpui-component-ui")]
+            quick_note_input,
+            #[cfg(feature = "gpui-component-ui")]
+            quick_todo_input,
+            #[cfg(feature = "gpui-component-ui")]
+            term_input,
             _subscriptions: subscriptions,
             _tasks: tasks,
         }
@@ -619,11 +780,17 @@ impl AppView {
 
     fn reapply_chrome(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.chrome_retries += 1;
-        match platform::apply_borderless_and_topmost(window) {
+        let result = if self.pinned {
+            platform::apply_borderless_and_topmost(window)
+        } else {
+            platform::apply_borderless(window)
+        };
+        match result {
             Ok(info) => {
                 self.report.window.platform = info.platform.to_string();
                 self.report.window.raw_handle = info.raw_handle;
                 self.report.window.borderless_applied = info.borderless_applied;
+                self.report.window.always_on_top_requested = self.pinned;
                 self.report.window.always_on_top_applied = info.always_on_top_applied;
                 self.report.window.chrome_error = None;
             }
@@ -639,6 +806,9 @@ impl AppView {
 
     fn on_bounds_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         update_bounds_snapshot(self, window);
+        if !self.snap_enabled {
+            return;
+        }
         if self.snapping || Instant::now() < self.snap_armed_at {
             return;
         }
@@ -821,6 +991,15 @@ impl AppView {
         let image_alt = self.i18n.t("image.alt_placeholder");
         self.image_alt_input
             .update(cx, |state, cx| state.set_placeholder(image_alt, window, cx));
+        let quick_note = self.i18n.t("quick.placeholder.note");
+        self.quick_note_input
+            .update(cx, |state, cx| state.set_placeholder(quick_note, window, cx));
+        let quick_todo = self.i18n.t("quick.placeholder.todo");
+        self.quick_todo_input
+            .update(cx, |state, cx| state.set_placeholder(quick_todo, window, cx));
+        let term = self.i18n.t("debug_terminal.placeholder");
+        self.term_input
+            .update(cx, |state, cx| state.set_placeholder(term, window, cx));
     }
 
     fn set_theme(&mut self, theme: &str, cx: &mut Context<Self>) {
@@ -834,11 +1013,75 @@ impl AppView {
         if let Err(err) = self.db.set_setting("theme", theme) {
             self.record_error("save theme", err, cx);
         }
-        apply_component_theme(theme, cx);
+        let resolved = resolve_theme_name(theme, cx);
+        self.resolved_theme = resolved.to_string();
+        apply_component_theme(resolved, cx);
         apply_component_font_size(self.font_size, cx);
         self.report.theme = theme.to_string();
+        self.report.ui.resolved_theme = resolved.to_string();
         self.report.write(self.report_path.as_deref());
-        log::info!("theme switched to {theme}");
+        log::info!("theme switched to {theme} (resolved: {resolved})");
+        cx.notify();
+    }
+
+    fn set_font_family(&mut self, family: &str, cx: &mut Context<Self>) {
+        let Some(family) = normalize_font_family(family) else {
+            return;
+        };
+        if self.font_family == family {
+            return;
+        }
+        self.font_family = family.to_string();
+        if let Err(err) = self.db.set_setting("font_family", family) {
+            self.record_error("save font family", err, cx);
+        }
+        self.report.ui.font_family = family.to_string();
+        self.report.write(self.report_path.as_deref());
+        log::info!("reading font family set to {family}");
+        cx.notify();
+    }
+
+    fn set_pinned(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pinned == enabled {
+            return;
+        }
+        self.pinned = enabled;
+        if let Err(err) = self.db.set_setting("pinned", if enabled { "1" } else { "0" }) {
+            self.record_error("save pin state", err, cx);
+        }
+        match platform::set_always_on_top(window, enabled) {
+            Ok(()) => {
+                self.report.window.always_on_top_requested = enabled;
+                self.report.window.always_on_top_applied = enabled;
+                self.report.window.chrome_error = None;
+            }
+            Err(err) => {
+                let message = format!("{err:#}");
+                log::error!("pin toggle failed: {message}");
+                self.report.errors.push(format!("pin toggle: {message}"));
+            }
+        }
+        if let Some(tray) = self.tray.as_mut() {
+            tray.set_pinned_label(&self.i18n, enabled);
+            self.report.tray.menu_items = tray.labels();
+        }
+        self.report.ui.pinned = enabled;
+        log::info!("window pin set to {enabled}");
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
+    }
+
+    fn set_snap_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.snap_enabled == enabled {
+            return;
+        }
+        self.snap_enabled = enabled;
+        if let Err(err) = self.db.set_setting("snap_enabled", if enabled { "1" } else { "0" }) {
+            self.record_error("save snap setting", err, cx);
+        }
+        self.report.ui.snap_enabled = enabled;
+        self.report.write(self.report_path.as_deref());
+        log::info!("auto snap set to {enabled}");
         cx.notify();
     }
 
@@ -916,10 +1159,30 @@ impl AppView {
                 .flatten()
                 .as_deref(),
         );
+        let font_family = parse_font_family_setting(
+            self.db.get_setting("font_family").ok().flatten().as_deref(),
+        );
+        let pinned = self
+            .db
+            .get_setting("pinned")
+            .ok()
+            .flatten()
+            .map(|raw| parse_bool_setting(Some(&raw)))
+            .unwrap_or(true);
+        let snap_enabled = self
+            .db
+            .get_setting("snap_enabled")
+            .ok()
+            .flatten()
+            .map(|raw| parse_bool_setting(Some(&raw)))
+            .unwrap_or(true);
         let schedule = backup::read_schedule(&self.db);
         self.opacity_percent = opacity;
         self.font_size = font_size;
+        self.font_family = font_family.to_string();
         self.debug_terminal_enabled = debug_terminal;
+        self.pinned = pinned;
+        self.snap_enabled = snap_enabled;
         self.backup_on_startup = schedule.on_startup;
         self.backup_daily = schedule.daily;
         window.set_rem_size(px(font_rem_size(font_size)));
@@ -930,11 +1193,20 @@ impl AppView {
                 state.set_value(opacity as f32, window, cx);
             });
         }
+        let _ = platform::set_always_on_top(window, pinned);
+        let resolved = resolve_theme_name(&self.theme_name, cx);
+        self.resolved_theme = resolved.to_string();
+        self.report.window.always_on_top_requested = pinned;
+        self.report.window.always_on_top_applied = pinned;
         self.report.backup.on_startup = schedule.on_startup;
         self.report.backup.daily = schedule.daily;
         self.report.ui.opacity_percent = opacity;
         self.report.ui.font_size = font_size;
         self.report.ui.font_rem_size = font_rem_size(font_size) as u32;
+        self.report.ui.font_family = font_family.to_string();
+        self.report.ui.pinned = pinned;
+        self.report.ui.snap_enabled = snap_enabled;
+        self.report.ui.resolved_theme = resolved.to_string();
         self.report.ui.debug_terminal_enabled = debug_terminal;
         self.report.ui.debug_terminal_visible = self.debug_terminal_visible();
         cx.notify();
@@ -942,7 +1214,7 @@ impl AppView {
 
     fn wake_and_focus(&mut self, window: &mut Window, context: &str) {
         window.activate_window();
-        if let Err(err) = platform::show_and_focus(window) {
+        if let Err(err) = platform::show_and_focus(window, self.pinned) {
             let message = format!("{err:#}");
             log::error!("{context} activation failed: {message}");
             self.report.errors.push(format!("{context}: {message}"));
@@ -964,19 +1236,45 @@ impl AppView {
         cx.notify();
     }
 
+    fn reset_window_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let w = 390.0_f32;
+        let h = 680.0_f32;
+        window.resize(size(px(w), px(h)));
+        let target = Bounds::new(
+            point(px(self.requested_origin.0 as f32), px(self.requested_origin.1 as f32)),
+            size(px(w), px(h)),
+        );
+        match platform::move_window(window, target) {
+            Ok(()) => {
+                self.snapping = true;
+                self.last_snap_target = Some(self.requested_origin);
+                self.last_snap_at = Some(Instant::now());
+                log::info!("window bounds reset to 390x680 at requested origin");
+            }
+            Err(err) => {
+                let message = format!("{err:#}");
+                log::error!("reset window bounds failed: {message}");
+                self.report.errors.push(format!("reset bounds: {message}"));
+            }
+        }
+        self.report.write(self.report_path.as_deref());
+        let _ = cx;
+    }
+
     fn begin_window_resize(
         &mut self,
         edge: ResizeEdge,
         label: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.report.ui.resize_events += 1;
         self.report.ui.last_resize_edge = Some(label.to_string());
         self.report.write(self.report_path.as_deref());
         log::info!("window resize started: edge={label}");
         window.start_window_resize(edge);
         cx.notify();
+        true
     }
 
     // --- Notes + autosave (component UI) -----------------------------------
@@ -1243,6 +1541,440 @@ impl AppView {
     }
 
     // --- Images -------------------------------------------------------------
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn toggle_quick_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quick_open {
+            self.close_quick_capture(window, cx);
+        } else {
+            self.open_quick_capture(QuickKind::Note, window, cx);
+        }
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn open_quick_capture(
+        &mut self,
+        kind: QuickKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.flush_autosave(cx);
+        self.quick_open = true;
+        self.report.ui.quick_capture_open = true;
+        self.switch_quick_kind(kind, window, cx);
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn switch_quick_kind(
+        &mut self,
+        kind: QuickKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Persist the visible draft before switching between Note/Todo tabs.
+        if self.quick_kind == QuickKind::Note {
+            self.quick_draft_note = self.quick_note_input.read(cx).value().to_string();
+        } else {
+            self.quick_draft_todo = self.quick_todo_input.read(cx).value().to_string();
+        }
+        self.quick_kind = kind;
+        self.report.ui.quick_capture_open = true;
+        self.report.ui.quick_capture_kind = kind.as_str().to_string();
+        self.report.write(self.report_path.as_deref());
+        match kind {
+            QuickKind::Note => {
+                let draft = self.quick_draft_note.clone();
+                self.quick_note_input.update(cx, |state, cx| {
+                    state.set_value(draft, window, cx);
+                    state.focus(window, cx);
+                });
+            }
+            QuickKind::Todo => {
+                let draft = self.quick_draft_todo.clone();
+                self.quick_todo_input.update(cx, |state, cx| {
+                    state.set_value(draft, window, cx);
+                    state.focus(window, cx);
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn close_quick_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.quick_open {
+            return;
+        }
+        self.quick_draft_note = self.quick_note_input.read(cx).value().to_string();
+        self.quick_draft_todo = self.quick_todo_input.read(cx).value().to_string();
+        self.quick_open = false;
+        self.report.ui.quick_capture_open = false;
+        self.report.write(self.report_path.as_deref());
+        self.focus_after_quick(window, cx);
+        cx.notify();
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn focus_after_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.tab {
+            Tab::Notes => self.focus_editor_or_title(window, cx),
+            Tab::Todos => {
+                self.todo_input
+                    .update(cx, |state, cx| state.focus(window, cx));
+            }
+            Tab::Settings => {}
+        }
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn save_quick_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.quick_note_input.read(cx).value().to_string();
+        let text = raw.trim().to_string();
+        if text.is_empty() {
+            self.quick_note_input
+                .update(cx, |state, cx| state.focus(window, cx));
+            return;
+        }
+        let mut lines = text.lines();
+        let first = lines.next().unwrap_or("").trim();
+        let cleaned = first
+            .trim_start_matches(|c: char| {
+                matches!(c, '#' | '>' | '-' | '*' | '+') || c.is_whitespace()
+            })
+            .trim();
+        let title = if cleaned.is_empty() {
+            self.i18n.t("notes.untitled")
+        } else {
+            truncate(cleaned, 80)
+        };
+        let body = lines.collect::<Vec<_>>().join("\n").trim().to_string();
+        match self.db.create_note(&title, &body, false) {
+            Ok(id) => {
+                self.quick_draft_note.clear();
+                self.quick_note_input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.quick_open = false;
+                self.report.ui.quick_capture_open = false;
+                self.reload_notes(cx);
+                if self.tab == Tab::Notes {
+                    self.selected_note_id = Some(id);
+                    self.load_selected_note_into_inputs(window, cx);
+                    self.note_mode = NoteMode::Edit;
+                }
+                self.report.write(self.report_path.as_deref());
+                self.focus_after_quick(window, cx);
+                log::info!("quick note created: id={id}");
+                cx.notify();
+            }
+            Err(err) => self.record_error("quick note", err, cx),
+        }
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn save_quick_todo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.quick_todo_input.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            self.quick_todo_input
+                .update(cx, |state, cx| state.focus(window, cx));
+            return;
+        }
+        match self.db.create_todo(&title) {
+            Ok(id) => {
+                self.quick_draft_todo.clear();
+                self.quick_todo_input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.quick_open = false;
+                self.report.ui.quick_capture_open = false;
+                self.reload_todos(cx);
+                self.report.write(self.report_path.as_deref());
+                self.focus_after_quick(window, cx);
+                log::info!("quick todo created: id={id}");
+                cx.notify();
+            }
+            Err(err) => self.record_error("quick todo", err, cx),
+        }
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn render_restore_dialog(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let background = cx.theme().background;
+        let border = cx.theme().border;
+        let muted_foreground = cx.theme().muted_foreground;
+        let danger = cx.theme().danger;
+        let title = self.i18n.t("settings.restore");
+        let desc = self.i18n.t("settings.restore.confirm");
+        let cancel_label = self.i18n.t("image.cancel");
+        let confirm_label = self.i18n.t("settings.restore.confirm_btn");
+        let error = self.data_error.clone();
+
+        let mut card = div()
+            .relative()
+            .occlude()
+            .w_full()
+            .max_w(px(400.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .shadow_lg()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted_foreground)
+                    .line_height(rems(1.45))
+                    .child(desc),
+            );
+        if let Some(err) = error {
+            card = card.child(
+                div()
+                    .text_xs()
+                    .text_color(danger)
+                    .line_height(rems(1.4))
+                    .child(err),
+            );
+        }
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("restore-cancel")
+                        .label(cancel_label)
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.restore_dialog_open = false;
+                            this.data_error = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("restore-confirm")
+                        .label(confirm_label)
+                        .primary()
+                        .compact()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.run_restore(window, cx)
+                        })),
+                ),
+        );
+
+        div()
+            .id("restore-dialog-overlay")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_2()
+            .bg(hsla(0., 0., 0., 0.32))
+            .on_action(cx.listener(|this, _: &Escape, _window, cx| {
+                this.restore_dialog_open = false;
+                this.data_error = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("restore-dialog-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.restore_dialog_open = false;
+                        this.data_error = None;
+                        cx.notify();
+                    })),
+            )
+            .child(card)
+            .into_any_element()
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn render_quick_capture(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let background = cx.theme().background;
+        let border = cx.theme().border;
+        let muted_foreground = cx.theme().muted_foreground;
+        let danger = cx.theme().danger;
+        let title = self.i18n.t("quick.title");
+        let note_label = self.i18n.t("quick.tab.note");
+        let todo_label = self.i18n.t("quick.tab.todo");
+        let cancel_label = self.i18n.t("quick.cancel");
+        let save_label = self.i18n.t("quick.save");
+        let hint = self.i18n.t("quick.hint");
+        let note_active = self.quick_kind == QuickKind::Note;
+        let reading_font = reading_font_family(&self.font_family);
+
+        let mut card = div()
+            .relative()
+            .occlude()
+            .w_full()
+            .max_w(px(440.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .shadow_lg()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("quick-tab-note")
+                                    .label(note_label)
+                                    .compact()
+                                    .when(note_active, |b| b.primary())
+                                    .when(!note_active, |b| b.ghost())
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, window, cx| {
+                                            this.switch_quick_kind(
+                                                QuickKind::Note,
+                                                window,
+                                                cx,
+                                            )
+                                        },
+                                    )),
+                            )
+                            .child(
+                                Button::new("quick-tab-todo")
+                                    .label(todo_label)
+                                    .compact()
+                                    .when(!note_active, |b| b.primary())
+                                    .when(note_active, |b| b.ghost())
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, window, cx| {
+                                            this.switch_quick_kind(
+                                                QuickKind::Todo,
+                                                window,
+                                                cx,
+                                            )
+                                        },
+                                    )),
+                            ),
+                    ),
+            );
+
+        if self.quick_kind == QuickKind::Note {
+            card = card.child(
+                Textarea::new(&self.quick_note_input)
+                    .w_full()
+                    .h(px(156.))
+                    .font_family(reading_font),
+            );
+        } else {
+            card = card.child(Input::new(&self.quick_todo_input).w_full());
+        }
+        if let Some(err) = self.save_error.clone() {
+            card = card.child(
+                div()
+                    .text_xs()
+                    .text_color(danger)
+                    .child(truncate(&err, 120)),
+            );
+        }
+        card = card
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted_foreground)
+                    .line_height(rems(1.35))
+                    .child(hint),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("quick-cancel")
+                            .label(cancel_label)
+                            .ghost()
+                            .compact()
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.close_quick_capture(window, cx)
+                                },
+                            )),
+                    )
+                    .child(
+                        Button::new("quick-save")
+                            .label(save_label)
+                            .primary()
+                            .compact()
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    if this.quick_kind == QuickKind::Note {
+                                        this.save_quick_note(window, cx);
+                                    } else {
+                                        this.save_quick_todo(window, cx);
+                                    }
+                                },
+                            )),
+                    ),
+            );
+
+        div()
+            .id("quick-capture-overlay")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_2()
+            .bg(hsla(0., 0., 0., 0.32))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.close_quick_capture(window, cx);
+            }))
+            .child(
+                div()
+                    .id("quick-capture-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.close_quick_capture(window, cx);
+                    })),
+            )
+            .child(card)
+            .into_any_element()
+    }
 
     #[cfg(feature = "gpui-component-ui")]
     fn focus_editor_or_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1601,6 +2333,7 @@ impl AppView {
                     &[("notes", &notes_count), ("source", &summary.source)],
                 ));
                 self.data_error = None;
+                self.restore_dialog_open = false;
             }
             Err(err) => {
                 log::error!("restore failed: {err}");
@@ -1721,6 +2454,7 @@ impl AppView {
             ".SystemUIFont"
         };
         let mut root = div()
+            .id("app-root")
             .relative()
             .size_full()
             .flex()
@@ -1731,6 +2465,21 @@ impl AppView {
             .opacity(opacity)
             .border_1()
             .border_color(border)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if event.keystroke.modifiers.control
+                    && matches!(key, "`" | "grave" | "backquote")
+                {
+                    if this.debug_terminal_visible() && !this.debug_terminal_forced {
+                        this.set_debug_terminal(false, cx);
+                    } else {
+                        this.set_debug_terminal(true, cx);
+                        #[cfg(feature = "gpui-component-ui")]
+                        this.term_input
+                            .update(cx, |state, cx| state.focus(window, cx));
+                    }
+                }
+            }))
             .child(self.render_header(cx))
             .child(self.render_tabs(window, cx))
             .child(
@@ -1744,11 +2493,17 @@ impl AppView {
             );
 
         if self.debug_terminal_visible() {
-            root = root.child(self.render_debug_terminal(cx));
+            root = root.child(self.render_debug_terminal(window, cx));
         }
         root = root.child(self.render_resize_handles(cx));
         if self.image_dialog_open {
             root = root.child(self.render_image_dialog(cx));
+        }
+        if self.restore_dialog_open {
+            root = root.child(self.render_restore_dialog(cx));
+        }
+        if self.quick_open {
+            root = root.child(self.render_quick_capture(cx));
         }
         root.into_any_element()
     }
@@ -1828,6 +2583,34 @@ impl AppView {
                             .text_xs()
                             .text_color(muted_foreground)
                             .child("⋮⋮"),
+                    )
+                    .child(
+                        Button::new("header-quick")
+                            .label(self.i18n.t("header.quick"))
+                            .ghost()
+                            .compact()
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.open_quick_capture(QuickKind::Note, window, cx)
+                                },
+                            )),
+                    )
+                    .child(
+                        Button::new("header-pin")
+                            .label(if self.pinned {
+                                self.i18n.t("header.pinned")
+                            } else {
+                                self.i18n.t("header.pin")
+                            })
+                            .when(self.pinned, |b| b.secondary())
+                            .when(!self.pinned, |b| b.ghost())
+                            .compact()
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    let target = !this.pinned;
+                                    this.set_pinned(target, window, cx);
+                                },
+                            )),
                     )
                     .child(
                         Button::new("header-lang-toggle")
@@ -1935,6 +2718,7 @@ impl AppView {
         let selected = self.selected_note_id;
         let notes = self.notes.clone();
         let empty = notes.is_empty();
+        let reading_font = reading_font_family(&self.font_family);
 
         let mut top = div()
             .flex()
@@ -2032,6 +2816,7 @@ impl AppView {
                 .cursor_pointer()
                 .bg(if is_selected { list_active } else { background })
                 .border_color(if is_selected { list_active_border } else { border })
+                .font_family(reading_font)
                 .hover(move |style| style.bg(list_hover))
                 .when(focused, |el| el.focus_ring_style(window, cx))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
@@ -2133,6 +2918,7 @@ impl AppView {
         let border = cx.theme().border;
         let danger = cx.theme().danger;
         let muted_foreground = cx.theme().muted_foreground;
+        let reading_font = reading_font_family(&self.font_family);
         let mode = self.note_mode;
 
         let edit_label = self.i18n.t("notes.mode.edit");
@@ -2238,7 +3024,12 @@ impl AppView {
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .child(Textarea::new(&self.editor).w_full().h_full())
+                .child(
+                    Textarea::new(&self.editor)
+                        .w_full()
+                        .h_full()
+                        .font_family(reading_font),
+                )
                 .into_any_element(),
             NoteMode::Preview => {
                 let markdown = self.editor.read(cx).value().to_string();
@@ -2270,9 +3061,11 @@ impl AppView {
                     .border_1()
                     .border_color(border)
                     .bg(background)
+                    .font_family(reading_font)
                     .child(
                         TextView::markdown("mvp-note-preview", markdown)
                             .selectable(true)
+                            .font_family(reading_font)
                             .image_source(resolver),
                     )
                     .into_any_element()
@@ -2459,9 +3252,21 @@ impl AppView {
         let hotkey_error = self.hotkey_error.clone();
         let hotkey_saved = self.hotkey_saved_notice;
         let font_size = self.font_size;
+        let font_family = self.font_family.clone();
         let opacity_percent = self.opacity_percent;
         let debug_enabled = self.debug_terminal_enabled;
         let debug_forced = self.debug_terminal_forced;
+        let pinned = self.pinned;
+        let snap_enabled = self.snap_enabled;
+        let font_family_label = self.i18n.t("settings.font_family");
+        let font_default_label = self.i18n.t("settings.font.default");
+        let font_serif_label = self.i18n.t("settings.font.serif");
+        let font_mono_label = self.i18n.t("settings.font.mono");
+        let font_family_hint = self.i18n.t("settings.font_family.hint");
+        let pinned_label = self.i18n.t("settings.pinned");
+        let pinned_hint = self.i18n.t("settings.pinned.hint");
+        let snap_label = self.i18n.t("settings.snap");
+        let snap_hint = self.i18n.t("settings.snap.hint");
 
         let appearance_label = self.i18n.t("settings.appearance");
         let language_label = self.i18n.t("settings.language");
@@ -2486,11 +3291,6 @@ impl AppView {
         let backup_daily_label = self.i18n.t("settings.backup.daily");
         let autostart_enabled = self.autostart_enabled;
         let autostart_error = self.report.autostart.error.clone();
-        let autostart_status = self.i18n.t(if autostart_enabled {
-            "settings.autostart.on"
-        } else {
-            "settings.autostart.off"
-        });
         let backup_on_startup = self.backup_on_startup;
         let backup_daily = self.backup_daily;
         let data_notice = self.data_notice.clone();
@@ -2524,6 +3324,8 @@ impl AppView {
         };
 
         let light_active = theme_name == "light";
+        let dark_active = theme_name == "dark";
+        let system_active = theme_name == "system";
         let lang_row = div()
             .flex()
             .items_center()
@@ -2558,6 +3360,7 @@ impl AppView {
             );
         let theme_row = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_2()
@@ -2565,6 +3368,7 @@ impl AppView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_1()
                     .child(
@@ -2581,10 +3385,20 @@ impl AppView {
                         Button::new("settings-theme-dark")
                             .label(self.i18n.t("theme.dark"))
                             .compact()
-                            .when(!light_active, |button| button.primary())
-                            .when(light_active, |button| button.ghost())
+                            .when(dark_active, |button| button.primary())
+                            .when(!dark_active, |button| button.ghost())
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.set_theme("dark", cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("settings-theme-system")
+                            .label(self.i18n.t("theme.system"))
+                            .compact()
+                            .when(system_active, |button| button.primary())
+                            .when(!system_active, |button| button.ghost())
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.set_theme("system", cx)
                             })),
                     ),
             );
@@ -2592,7 +3406,7 @@ impl AppView {
         let mut font_row = div().flex().flex_wrap().items_center().gap_1();
         for option in FONT_SIZE_OPTIONS {
             let name = match option {
-                12 => self.i18n.t("settings.font.small"),
+                13 => self.i18n.t("settings.font.small"),
                 14 => self.i18n.t("settings.font.medium"),
                 16 => self.i18n.t("settings.font.large"),
                 _ => self.i18n.t("settings.font.xlarge"),
@@ -2609,6 +3423,31 @@ impl AppView {
                     })),
             );
         }
+        let mut family_row = div().flex().flex_wrap().items_center().gap_1();
+        for (family, label) in [
+            ("default", font_default_label),
+            ("serif", font_serif_label),
+            ("mono", font_mono_label),
+        ] {
+            let active = font_family == family;
+            family_row = family_row.child(
+                Button::new(SharedString::from(format!("settings-family-{family}")))
+                    .label(label)
+                    .compact()
+                    .when(active, |button| button.primary())
+                    .when(!active, |button| button.ghost())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_font_family(family, cx)
+                    })),
+            );
+        }
+        let font_family_block = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(row_label(font_family_label))
+            .child(family_row)
+            .child(row_label(font_family_hint));
         let font_block = div()
             .flex()
             .flex_col()
@@ -2644,7 +3483,7 @@ impl AppView {
                         div()
                             .text_xs()
                             .text_color(muted_foreground)
-                            .child("60%"),
+                            .child("70%"),
                     )
                     .child(
                         div()
@@ -2665,6 +3504,7 @@ impl AppView {
             .child(lang_row)
             .child(theme_row)
             .child(font_block)
+            .child(font_family_block)
             .child(opacity_block);
 
         let mut general_card = card()
@@ -2706,9 +3546,26 @@ impl AppView {
                             .tf("settings.autostart.error", &[("error", &err)]),
                     ),
             );
-        } else {
-            general_card = general_card.child(row_label(autostart_status));
         }
+        general_card = general_card
+            .child(
+                Checkbox::new("settings-pinned")
+                    .checked(pinned)
+                    .label(pinned_label)
+                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                        this.set_pinned(*checked, window, cx)
+                    })),
+            )
+            .child(row_label(pinned_hint))
+            .child(
+                Checkbox::new("settings-snap")
+                    .checked(snap_enabled)
+                    .label(snap_label)
+                    .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                        this.set_snap_enabled(*checked, cx)
+                    })),
+            )
+            .child(row_label(snap_hint));
 
         let mut hotkey_card = card()
             .child(card_title(hotkey_label))
@@ -2789,8 +3646,10 @@ impl AppView {
                             .label(restore_label)
                             .secondary()
                             .compact()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.run_restore(window, cx)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.data_error = None;
+                                this.restore_dialog_open = true;
+                                cx.notify();
                             })),
                     ),
             )
@@ -2849,9 +3708,332 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_debug_terminal(&mut self, _cx: &mut Context<Self>) -> AnyElement {
+    fn run_terminal_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.term_input.read(cx).value().trim().to_string();
+        if raw.is_empty() {
+            self.term_input
+                .update(cx, |state, cx| state.focus(window, cx));
+            return;
+        }
+        self.term_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.run_terminal_command(&raw, window, cx);
+        self.term_input
+            .update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn run_terminal_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let trimmed = command.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        debug_terminal::push_line(format!("$ {trimmed}"));
+        self.report.ui.terminal_commands += 1;
+        let (cmd, rest) = trimmed
+            .split_once(char::is_whitespace)
+            .map(|(c, r)| (c, r.trim()))
+            .unwrap_or((trimmed, ""));
+        let cmd = cmd.to_ascii_lowercase();
+        let args: Vec<&str> = rest.split_whitespace().collect();
+        let out = |line: String| debug_terminal::push_line(line);
+
+        match cmd.as_str() {
+            "help" | "?" => {
+                for line in self.i18n.t("debug_terminal.help").lines() {
+                    out(line.to_string());
+                }
+            }
+            "clear" => {
+                debug_terminal::clear_lines();
+                out(self.i18n.t("debug_terminal.cleared"));
+            }
+            "close" | "exit" => {
+                self.set_debug_terminal(false, cx);
+            }
+            "status" => {
+                let bounds = window.bounds();
+                let w = bounds.size.width.as_f32().round() as u32;
+                let h = bounds.size.height.as_f32().round() as u32;
+                out(format!(
+                    "theme={} ({}) lang={} font={} {}px opacity={}% pin={} snap={}",
+                    self.theme_name,
+                    self.resolved_theme,
+                    self.i18n.locale().code(),
+                    self.font_family,
+                    self.font_size,
+                    self.opacity_percent,
+                    self.pinned,
+                    self.snap_enabled
+                ));
+                out(format!(
+                    "window={}x{} layout={} notes={} todos={} tabs={}",
+                    w,
+                    h,
+                    layout_mode_for_width(bounds.size.width.as_f32()),
+                    self.notes.len(),
+                    self.todos.len(),
+                    self.tab.as_str()
+                ));
+            }
+            "notes" => {
+                if self.notes.is_empty() {
+                    out(self.i18n.t("debug_terminal.notes_empty"));
+                } else {
+                    out(format!("Notes ({})", self.notes.len()));
+                    for note in self.notes.iter().take(5) {
+                        let title = if note.title.trim().is_empty() {
+                            self.i18n.t("notes.untitled")
+                        } else {
+                            truncate(&note.title, 48)
+                        };
+                        out(format!("{} {}", if note.pinned { "★" } else { "•" }, title));
+                    }
+                }
+            }
+            "todos" => {
+                if self.todos.is_empty() {
+                    out(self.i18n.t("debug_terminal.todos_empty"));
+                } else {
+                    let done = self.todos.iter().filter(|t| t.completed).count();
+                    out(format!("Todos ({}/{})", done, self.todos.len()));
+                    for todo in self.todos.iter().take(5) {
+                        out(format!(
+                            "{} {}",
+                            if todo.completed { "✓" } else { "○" },
+                            truncate(&todo.title, 48)
+                        ));
+                    }
+                }
+            }
+            "theme" => {
+                let value = args.first().copied().unwrap_or("");
+                if value.is_empty() {
+                    out(format!("theme: {}", self.theme_name));
+                } else if let Some(valid) = normalize_theme_name(value) {
+                    self.set_theme(valid, cx);
+                    out(self.i18n.tf("debug_terminal.theme", &[("v", valid)]));
+                } else {
+                    out("usage: theme <light|dark|system>".to_string());
+                }
+            }
+            "lang" | "language" => {
+                let value = args.first().copied().unwrap_or("").to_ascii_lowercase();
+                let locale = match value.as_str() {
+                    "zh" | "zh-cn" | "cn" | "chinese" => Some(Locale::ZhCn),
+                    "en" | "en-us" | "english" => Some(Locale::En),
+                    _ => None,
+                };
+                if let Some(locale) = locale {
+                    self.set_locale(locale, window, cx);
+                    out(self.i18n.tf(
+                        "debug_terminal.lang",
+                        &[("v", locale.code())],
+                    ));
+                } else {
+                    out("usage: lang <zh|en>".to_string());
+                }
+            }
+            "font" => {
+                let value = args.first().copied().unwrap_or("");
+                if value.is_empty() {
+                    out(format!("font={} {}px", self.font_family, self.font_size));
+                } else if let Some(family) = normalize_font_family(value) {
+                    self.set_font_family(family, cx);
+                    out(format!("font={} {}px", self.font_family, self.font_size));
+                } else if let Ok(size) = value.parse::<u32>() {
+                    self.set_font_size(size, window, cx);
+                    out(format!("font={} {}px", self.font_family, self.font_size));
+                } else {
+                    out("usage: font <default|serif|mono|13-18>".to_string());
+                }
+            }
+            "fontsize" | "size-font" => {
+                if let Some(size) = args.first().and_then(|v| v.parse::<u32>().ok()) {
+                    self.set_font_size(size, window, cx);
+                    out(format!("font={} {}px", self.font_family, self.font_size));
+                } else {
+                    out("usage: fontsize <13-18>".to_string());
+                }
+            }
+            "opacity" => {
+                if let Some(value) = args.first().and_then(|v| v.parse::<u32>().ok()) {
+                    self.set_opacity_percent(value, cx);
+                    let applied = self.opacity_percent;
+                    self.opacity_slider.update(cx, |state, cx| {
+                        state.set_value(applied as f32, window, cx);
+                    });
+                    out(self.i18n.tf(
+                        "debug_terminal.opacity",
+                        &[("v", &applied.to_string())],
+                    ));
+                } else {
+                    out("usage: opacity <70-100>".to_string());
+                }
+            }
+            "pin" => {
+                let target = match args.first().copied() {
+                    Some("on") | Some("1") | Some("true") => true,
+                    Some("off") | Some("0") | Some("false") => false,
+                    None => !self.pinned,
+                    _ => {
+                        out("usage: pin [on|off]".to_string());
+                        self.report.write(self.report_path.as_deref());
+                        return;
+                    }
+                };
+                self.set_pinned(target, window, cx);
+                out(self.i18n.tf(
+                    "debug_terminal.pin",
+                    &[("v", if self.pinned { "on" } else { "off" })],
+                ));
+            }
+            "snap" => {
+                let value = args.first().copied().unwrap_or("");
+                match value {
+                    "on" => {
+                        self.set_snap_enabled(true, cx);
+                        out(self.i18n.tf("debug_terminal.snap", &[("v", "on")]));
+                    }
+                    "off" => {
+                        self.set_snap_enabled(false, cx);
+                        out(self.i18n.tf("debug_terminal.snap", &[("v", "off")]));
+                    }
+                    "left" | "right" | "top" | "bottom" | "ghost" => {
+                        match self.snap_window_to(value, window, cx) {
+                            Ok((w, h)) => {
+                                out(self.i18n.tf(
+                                    "debug_terminal.snap",
+                                    &[("v", &format!("{value} ({w}x{h})"))],
+                                ));
+                            }
+                            Err(err) => out(format!("snap failed: {err}")),
+                        }
+                    }
+                    "" => {
+                        out(self.i18n.tf(
+                            "debug_terminal.snap",
+                            &[("v", if self.snap_enabled { "on" } else { "off" })],
+                        ));
+                    }
+                    other => {
+                        out(format!(
+                            "unknown snap target '{other}' (left|right|top|bottom|ghost|on|off)"
+                        ));
+                    }
+                }
+            }
+            "size" => {
+                if let Some((w, h)) = args.first().and_then(|v| parse_size_arg(v)) {
+                    let w = w.clamp(MIN_WINDOW_WIDTH as u32, 3840);
+                    let h = h.clamp(MIN_WINDOW_HEIGHT as u32, 2160);
+                    window.resize(size(px(w as f32), px(h as f32)));
+                    out(self.i18n.tf(
+                        "debug_terminal.size",
+                        &[("w", &w.to_string()), ("h", &h.to_string())],
+                    ));
+                } else {
+                    out("usage: size <width>x<height>".to_string());
+                }
+            }
+            "backup" => {
+                self.run_backup(cx);
+                if let Some(notice) = self.data_notice.clone() {
+                    out(notice);
+                }
+                if let Some(err) = self.data_error.clone() {
+                    out(format!("backup failed: {err}"));
+                }
+            }
+            "export" => {
+                self.run_export(cx);
+                if let Some(notice) = self.data_notice.clone() {
+                    out(notice);
+                }
+                if let Some(err) = self.data_error.clone() {
+                    out(format!("export failed: {err}"));
+                }
+            }
+            "quick" => {
+                let kind = match args.first().copied() {
+                    Some("todo") => QuickKind::Todo,
+                    _ => QuickKind::Note,
+                };
+                self.open_quick_capture(kind, window, cx);
+            }
+            "tray" => {
+                if let Some(tray) = self.tray.as_ref() {
+                    out(tray.labels().join(" | "));
+                } else {
+                    out("tray: disabled".to_string());
+                }
+            }
+            _ => {
+                out(self
+                    .i18n
+                    .tf("debug_terminal.unknown", &[("cmd", trimmed)]));
+            }
+        }
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn snap_window_to(
+        &mut self,
+        edge: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(u32, u32), String> {
+        let Some(display) = window.display(cx) else {
+            return Err("no display".to_string());
+        };
+        let display_bounds = display.bounds();
+        let sx = display_bounds.origin.x.as_f32() as f64;
+        let sy = display_bounds.origin.y.as_f32() as f64;
+        let sw = display_bounds.size.width.as_f32() as f64;
+        let sh = display_bounds.size.height.as_f32() as f64;
+        let half_w = (sw / 2.0).max(MIN_WINDOW_WIDTH).min(sw);
+        let half_h = (sh / 2.0).max(MIN_WINDOW_HEIGHT).min(sh);
+        let current = window.bounds().size;
+        let (x, y, w, h) = match edge {
+            "left" => (sx, sy, half_w, sh),
+            "right" => (sx + sw - half_w, sy, half_w, sh),
+            "top" => (sx, sy, sw, half_h),
+            "bottom" => (sx, sy + sh - half_h, sw, half_h),
+            "ghost" => (
+                self.requested_origin.0,
+                self.requested_origin.1,
+                current.width.as_f32() as f64,
+                current.height.as_f32() as f64,
+            ),
+            _ => return Err(format!("unsupported edge '{edge}'")),
+        };
+        window.resize(size(px(w as f32), px(h as f32)));
+        let target = Bounds::new(
+            point(px(x as f32), px(y as f32)),
+            size(px(w as f32), px(h as f32)),
+        );
+        platform::move_window(window, target).map_err(|err| format!("{err:#}"))?;
+        self.snapping = true;
+        self.last_snap_target = Some((x, y));
+        self.last_snap_at = Some(Instant::now());
+        log::info!("terminal snap: {edge} -> {x},{y} {w}x{h}");
+        Ok((w.round() as u32, h.round() as u32))
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn render_debug_terminal(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let title = self.i18n.t("debug_terminal.title");
         let empty = self.i18n.t("debug_terminal.empty");
+        let clear_label = self.i18n.t("debug_terminal.clear");
+        let close_label = self.i18n.t("debug_terminal.close");
         let lines = debug_terminal::recent_lines(DEBUG_TERMINAL_LINES);
         let term_bg = gpui::rgb(0x0b1220);
         let term_fg = gpui::rgb(0xe2e8f0);
@@ -2882,16 +4064,95 @@ impl AppView {
         for line in lines {
             log_col = log_col.child(
                 div()
+                    .min_w(px(0.))
                     .line_height(rems(1.35))
-                    .truncate()
                     .child(line),
             );
         }
 
+        let chip_text = term_muted;
+        let chip_hover = gpui::rgb(0x1f2937);
+        let help_btn = div()
+            .id("debug-term-chip-help")
+            .cursor_pointer()
+            .px_1()
+            .py(px(2.))
+            .rounded(px(4.))
+            .text_xs()
+            .text_color(chip_text)
+            .hover(move |style| style.bg(chip_hover).text_color(term_fg))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.run_terminal_command("help", window, cx);
+            }))
+            .child("help");
+        let status_btn = div()
+            .id("debug-term-chip-status")
+            .cursor_pointer()
+            .px_1()
+            .py(px(2.))
+            .rounded(px(4.))
+            .text_xs()
+            .text_color(chip_text)
+            .hover(move |style| style.bg(chip_hover).text_color(term_fg))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.run_terminal_command("status", window, cx);
+            }))
+            .child("status");
+        let clear_btn = div()
+            .id("debug-term-chip-clear")
+            .cursor_pointer()
+            .px_1()
+            .py(px(2.))
+            .rounded(px(4.))
+            .text_xs()
+            .text_color(chip_text)
+            .hover(move |style| style.bg(chip_hover).text_color(term_fg))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.run_terminal_command("clear", window, cx);
+            }))
+            .child(clear_label);
+        let close_btn = div()
+            .id("debug-term-chip-close")
+            .cursor_pointer()
+            .px_1()
+            .py(px(2.))
+            .rounded(px(4.))
+            .text_xs()
+            .text_color(chip_text)
+            .hover(move |style| style.bg(chip_hover).text_color(term_fg))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.set_debug_terminal(false, cx);
+            }))
+            .child(close_label);
+
+        // Clicking anywhere in the panel focuses the command input.
+        let input_row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(term_border)
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(term_muted)
+                    .font_family("DejaVu Sans Mono")
+                    .child("›"),
+            )
+            .child(
+                div().flex_1().min_w(px(0.)).child(
+                    Input::new(&self.term_input)
+                        .w_full()
+                        .font_family("DejaVu Sans Mono"),
+                ),
+            );
+
         div()
             .id("debug-terminal")
             .flex_shrink_0()
-            .h(px(166.))
+            .h(px(224.))
             .w_full()
             .flex()
             .flex_col()
@@ -2903,6 +4164,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .px_3()
                     .py_1()
                     .border_b_1()
@@ -2913,17 +4175,22 @@ impl AppView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(term_fg)
                             .line_height(rems(1.25))
+                            .truncate()
                             .child(format!("● {title}")),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(term_muted)
-                            .line_height(rems(1.25))
-                            .child("in-app log"),
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(help_btn)
+                            .child(status_btn)
+                            .child(clear_btn)
+                            .child(close_btn),
                     ),
             )
             .child(log_col)
+            .child(input_row)
             .into_any_element()
     }
 
@@ -2942,8 +4209,12 @@ impl AppView {
             .cursor(cursor)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    this.begin_window_resize(edge, label, window, cx)
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if event.click_count >= 2 {
+                        this.reset_window_bounds(window, cx);
+                    } else {
+                        this.begin_window_resize(edge, label, window, cx);
+                    }
                 }),
             )
     }
@@ -3431,7 +4702,76 @@ fn normalize_theme_name(value: &str) -> Option<&'static str> {
     match value.trim().to_ascii_lowercase().as_str() {
         "light" => Some("light"),
         "dark" => Some("dark"),
+        "system" => Some("system"),
         _ => None,
+    }
+}
+
+fn resolve_theme_name(theme: &str, cx: &gpui::App) -> &'static str {
+    if theme == "system" {
+        match cx.window_appearance() {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => "dark",
+            _ => "light",
+        }
+    } else if theme == "dark" {
+        "dark"
+    } else {
+        "light"
+    }
+}
+
+fn parse_size_arg(value: &str) -> Option<(u32, u32)> {
+    let (w, h) = value
+        .split_once(['x', 'X', '×'])
+        .or_else(|| value.split_once(','))?;
+    let w = w.trim().parse::<u32>().ok()?;
+    let h = h.trim().parse::<u32>().ok()?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    Some((w, h))
+}
+
+fn normalize_font_family(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "default" => Some("default"),
+        "serif" => Some("serif"),
+        "mono" => Some("mono"),
+        _ => None,
+    }
+}
+
+fn parse_font_family_setting(raw: Option<&str>) -> &'static str {
+    raw.and_then(normalize_font_family).unwrap_or("default")
+}
+
+fn reading_font_family(family: &str) -> &'static str {
+    match family {
+        "serif" => {
+            if cfg!(target_os = "linux") {
+                "Noto Serif CJK SC"
+            } else if cfg!(target_os = "macos") {
+                "Georgia"
+            } else {
+                "Georgia"
+            }
+        }
+        "mono" => {
+            if cfg!(target_os = "linux") {
+                "DejaVu Sans Mono"
+            } else if cfg!(target_os = "macos") {
+                "Menlo"
+            } else {
+                "Consolas"
+            }
+        }
+        _ => {
+            if cfg!(target_os = "linux") {
+                "Noto Sans CJK SC"
+            } else {
+                ".SystemUIFont"
+            }
+        }
     }
 }
 
@@ -3571,16 +4911,16 @@ mod tests {
 
     #[test]
     fn opacity_and_font_settings_are_normalized_and_parsed() {
-        assert_eq!(normalize_opacity(0), 60);
-        assert_eq!(normalize_opacity(62), 60);
-        assert_eq!(normalize_opacity(63), 65);
+        assert_eq!(normalize_opacity(0), 70);
+        assert_eq!(normalize_opacity(72), 70);
+        assert_eq!(normalize_opacity(73), 75);
         assert_eq!(normalize_opacity(75), 75);
         assert_eq!(normalize_opacity(120), 100);
         assert_eq!(parse_opacity_setting(None), 100);
         assert_eq!(parse_opacity_setting(Some("70")), 70);
         assert_eq!(parse_opacity_setting(Some("bad")), 100);
 
-        assert_eq!(normalize_font_size(11), 12);
+        assert_eq!(normalize_font_size(11), 13);
         assert_eq!(normalize_font_size(15), 14);
         assert_eq!(normalize_font_size(17), 16);
         assert_eq!(normalize_font_size(30), 18);
@@ -3589,6 +4929,28 @@ mod tests {
         assert_eq!(parse_font_size_setting(Some("nope")), 14);
         assert_eq!(font_rem_size(14), 16.0);
         assert_eq!(font_rem_size(18), 20.0);
+    }
+
+    #[test]
+    fn prototype_aligned_theme_font_and_terminal_parsers() {
+        assert_eq!(normalize_theme_name("system"), Some("system"));
+        assert_eq!(normalize_theme_name("DARK"), Some("dark"));
+        assert_eq!(normalize_theme_name("sepia"), None);
+        assert_eq!(normalize_font_family("serif"), Some("serif"));
+        assert_eq!(normalize_font_family("MONO"), Some("mono"));
+        assert_eq!(normalize_font_family("comic"), None);
+        assert_eq!(parse_font_family_setting(None), "default");
+        assert_eq!(parse_font_family_setting(Some("serif")), "serif");
+        assert_eq!(parse_font_family_setting(Some("nope")), "default");
+        assert!(!reading_font_family("serif").is_empty());
+        assert!(!reading_font_family("mono").is_empty());
+        assert_eq!(parse_size_arg("720x880"), Some((720, 880)));
+        assert_eq!(parse_size_arg("390×680"), Some((390, 680)));
+        assert_eq!(parse_size_arg("390,680"), Some((390, 680)));
+        assert_eq!(parse_size_arg("0x680"), None);
+        assert_eq!(parse_size_arg("oops"), None);
+        assert_eq!(Tab::Notes.as_str(), "notes");
+        assert_eq!(QuickKind::Todo.as_str(), "todo");
     }
 
     #[test]

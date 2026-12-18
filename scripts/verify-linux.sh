@@ -446,9 +446,9 @@ report = json.load(open(sys.argv[1]))
 tray = report["tray"]
 locale = sys.argv[2]
 expected = (
-    ["显示窗口", "新建笔记", "打开待办", "设置", "退出"]
+    ["打开 tips", "快速记录笔记", "新建待办", "取消置顶", "设置", "调试终端", "退出 tips"]
     if locale == "zh-CN"
-    else ["Show window", "New note", "Open todos", "Settings", "Quit"]
+    else ["Open tips", "Quick capture note", "New todo", "Unpin window", "Settings", "Debug terminal", "Quit tips"]
 )
 ok = (
     tray["initialized"] is True

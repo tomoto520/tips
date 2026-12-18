@@ -67,7 +67,6 @@ pub fn recent_lines(limit: usize) -> Vec<String> {
     lines.iter().skip(skip).cloned().collect()
 }
 
-#[cfg(test)]
 pub fn clear_lines() {
     buffer()
         .lock()

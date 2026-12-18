@@ -4,7 +4,8 @@ use anyhow::{Result, bail};
 use gpui::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, GWL_STYLE, HWND_TOPMOST, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    GetWindowLongPtrW, GWL_STYLE, HWND_NOTOPMOST, HWND_TOPMOST, SW_RESTORE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, WS_BORDER, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
     WS_SYSMENU, WS_THICKFRAME,
@@ -69,13 +70,43 @@ pub fn apply_borderless_and_topmost(window: &Window) -> Result<ChromeInfo> {
     Ok(info)
 }
 
-pub fn show_and_focus(window: &Window) -> Result<()> {
+/// Toggle the topmost z-order band at runtime.
+pub fn set_topmost(window: &Window, enabled: bool) -> Result<()> {
+    let hwnd = hwnd(window)?;
+    unsafe {
+        let insert_after = if enabled {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        let ok = SetWindowPos(
+            hwnd as _,
+            insert_after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        if ok == 0 {
+            bail!("SetWindowPos topmost toggle failed");
+        }
+    }
+    Ok(())
+}
+
+pub fn show_and_focus(window: &Window, pinned: bool) -> Result<()> {
     let hwnd = hwnd(window)?;
     unsafe {
         ShowWindow(hwnd as _, SW_RESTORE);
+        let insert_after = if pinned {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         let ok = SetWindowPos(
             hwnd as _,
-            HWND_TOPMOST,
+            insert_after,
             0,
             0,
             0,
@@ -83,7 +114,7 @@ pub fn show_and_focus(window: &Window) -> Result<()> {
             SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
         );
         if ok == 0 {
-            bail!("SetWindowPos(HWND_TOPMOST) failed while waking window");
+            bail!("SetWindowPos failed while waking window");
         }
         SetForegroundWindow(hwnd as _);
     }

@@ -10,27 +10,38 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use tips_core::i18n::I18n;
 
 pub const MENU_SHOW_ID: &str = "tips.show";
-pub const MENU_NEW_NOTE_ID: &str = "tips.new_note";
-pub const MENU_TODOS_ID: &str = "tips.todos";
+pub const MENU_QUICK_NOTE_ID: &str = "tips.quick_note";
+pub const MENU_QUICK_TODO_ID: &str = "tips.quick_todo";
+pub const MENU_PIN_ID: &str = "tips.pin";
 pub const MENU_SETTINGS_ID: &str = "tips.settings";
+pub const MENU_DEBUG_ID: &str = "tips.debug_terminal";
 pub const MENU_QUIT_ID: &str = "tips.quit";
 
 pub struct TrayHandle {
     inner: TrayIcon,
     show: MenuItem,
-    new_note: MenuItem,
-    todos: MenuItem,
+    quick_note: MenuItem,
+    quick_todo: MenuItem,
+    pin: MenuItem,
     settings: MenuItem,
+    debug: MenuItem,
     quit: MenuItem,
+    pinned: bool,
 }
 
 impl TrayHandle {
     /// Refresh all menu labels and the tooltip for the given locale.
     pub fn refresh_labels(&mut self, i18n: &I18n) -> Result<(), String> {
         self.show.set_text(i18n.t("tray.menu.show"));
-        self.new_note.set_text(i18n.t("tray.menu.new_note"));
-        self.todos.set_text(i18n.t("tray.menu.todos"));
+        self.quick_note.set_text(i18n.t("tray.menu.quick_note"));
+        self.quick_todo.set_text(i18n.t("tray.menu.quick_todo"));
+        self.pin.set_text(i18n.t(if self.pinned {
+            "tray.menu.pin_off"
+        } else {
+            "tray.menu.pin_on"
+        }));
         self.settings.set_text(i18n.t("tray.menu.settings"));
+        self.debug.set_text(i18n.t("tray.menu.debug"));
         self.quit.set_text(i18n.t("tray.menu.quit"));
         self.inner
             .set_tooltip(Some(i18n.t("tray.tooltip")))
@@ -38,13 +49,25 @@ impl TrayHandle {
         Ok(())
     }
 
+    /// Update the Pin/Unpin label after the window pin state changes.
+    pub fn set_pinned_label(&mut self, i18n: &I18n, pinned: bool) {
+        self.pinned = pinned;
+        self.pin.set_text(i18n.t(if pinned {
+            "tray.menu.pin_off"
+        } else {
+            "tray.menu.pin_on"
+        }));
+    }
+
     /// Current labels in menu order (for reports and diagnostics).
     pub fn labels(&self) -> Vec<String> {
         vec![
             self.show.text(),
-            self.new_note.text(),
-            self.todos.text(),
+            self.quick_note.text(),
+            self.quick_todo.text(),
+            self.pin.text(),
             self.settings.text(),
+            self.debug.text(),
             self.quit.text(),
         ]
     }
@@ -57,13 +80,34 @@ pub fn create_tray(i18n: &I18n) -> Result<TrayHandle, String> {
 
     let menu = Menu::new();
     let show = MenuItem::with_id(MENU_SHOW_ID, i18n.t("tray.menu.show"), true, None);
-    let new_note = MenuItem::with_id(MENU_NEW_NOTE_ID, i18n.t("tray.menu.new_note"), true, None);
-    let todos = MenuItem::with_id(MENU_TODOS_ID, i18n.t("tray.menu.todos"), true, None);
+    let quick_note = MenuItem::with_id(
+        MENU_QUICK_NOTE_ID,
+        i18n.t("tray.menu.quick_note"),
+        true,
+        None,
+    );
+    let quick_todo = MenuItem::with_id(
+        MENU_QUICK_TODO_ID,
+        i18n.t("tray.menu.quick_todo"),
+        true,
+        None,
+    );
+    let pin = MenuItem::with_id(MENU_PIN_ID, i18n.t("tray.menu.pin_off"), true, None);
     let settings = MenuItem::with_id(MENU_SETTINGS_ID, i18n.t("tray.menu.settings"), true, None);
+    let debug = MenuItem::with_id(MENU_DEBUG_ID, i18n.t("tray.menu.debug"), true, None);
     let separator = PredefinedMenuItem::separator();
     let quit = MenuItem::with_id(MENU_QUIT_ID, i18n.t("tray.menu.quit"), true, None);
-    menu.append_items(&[&show, &new_note, &todos, &settings, &separator, &quit])
-        .map_err(|err| format!("building tray menu: {err}"))?;
+    menu.append_items(&[
+        &show,
+        &quick_note,
+        &quick_todo,
+        &pin,
+        &settings,
+        &debug,
+        &separator,
+        &quit,
+    ])
+    .map_err(|err| format!("building tray menu: {err}"))?;
 
     let tray = TrayIconBuilder::new()
         .with_id("tips-m0")
@@ -76,10 +120,13 @@ pub fn create_tray(i18n: &I18n) -> Result<TrayHandle, String> {
     Ok(TrayHandle {
         inner: tray,
         show,
-        new_note,
-        todos,
+        quick_note,
+        quick_todo,
+        pin,
         settings,
+        debug,
         quit,
+        pinned: true,
     })
 }
 

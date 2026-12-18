@@ -94,6 +94,7 @@ fn normalize_theme(value: &str) -> Option<&'static str> {
     match value.trim().to_ascii_lowercase().as_str() {
         "light" => Some("light"),
         "dark" => Some("dark"),
+        "system" => Some("system"),
         _ => None,
     }
 }
@@ -169,7 +170,7 @@ fn parse_args() -> Result<Args, String> {
             "--theme" => {
                 let value = iter.next().ok_or("--theme requires a value")?;
                 let normalized = normalize_theme(&value).ok_or_else(|| {
-                    format!("invalid --theme `{value}` (expected light or dark)")
+                    format!("invalid --theme `{value}` (expected light, dark or system)")
                 })?;
                 args.theme = Some(normalized.to_string());
             }
@@ -226,7 +227,7 @@ fn parse_args() -> Result<Args, String> {
                      Options:\n\
                        --data-dir <DIR>          SQLite data directory (default: XDG data dir)\n\
                        --locale <zh-CN|en>       UI language (default: saved setting or zh-CN)\n\
-                       --theme <light|dark>      UI theme (default: saved setting or light)\n\
+                       --theme <light|dark|system>  UI theme (default: saved setting or light)\n\
                        --report <FILE>           Write JSON verification report\n\
                        --peer-window             Open a second window as a snapping target\n\
                        --snap-threshold <PX>     Edge snap threshold in logical px (default: 12)\n\

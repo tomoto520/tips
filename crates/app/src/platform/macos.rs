@@ -9,6 +9,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use super::ChromeInfo;
 
 // NSWindowLevel values (AppKit).
+const NSNORMAL_WINDOW_LEVEL: i64 = 0;
 const NSFLOATING_WINDOW_LEVEL: i64 = 3;
 
 fn ns_window(window: &Window) -> Result<*mut AnyObject> {
@@ -36,9 +37,12 @@ fn apply(window: &Window, floating: bool) -> Result<ChromeInfo> {
         let borderless = style & !(1 | 2 | 4 | 8);
         let _: () = msg_send![ns_window, setStyleMask: borderless];
         let _: () = msg_send![ns_window, setHasShadow: false];
-        if floating {
-            let _: () = msg_send![ns_window, setLevel: NSFLOATING_WINDOW_LEVEL];
-        }
+        let level = if floating {
+            NSFLOATING_WINDOW_LEVEL
+        } else {
+            NSNORMAL_WINDOW_LEVEL
+        };
+        let _: () = msg_send![ns_window, setLevel: level];
     }
     Ok(ChromeInfo {
         platform: "macos",
@@ -56,13 +60,32 @@ pub fn apply_borderless_and_topmost(window: &Window) -> Result<ChromeInfo> {
     apply(window, true)
 }
 
-pub fn show_and_focus(window: &Window) -> Result<()> {
+/// Toggle the floating window level at runtime.
+pub fn set_topmost(window: &Window, enabled: bool) -> Result<()> {
+    let ns_window = ns_window(window)?;
+    let level = if enabled {
+        NSFLOATING_WINDOW_LEVEL
+    } else {
+        NSNORMAL_WINDOW_LEVEL
+    };
+    unsafe {
+        let _: () = msg_send![ns_window, setLevel: level];
+    }
+    Ok(())
+}
+
+pub fn show_and_focus(window: &Window, pinned: bool) -> Result<()> {
     let ns_window = ns_window(window)?;
     unsafe {
         let nil = std::ptr::null_mut::<AnyObject>();
         let _: () = msg_send![ns_window, makeKeyAndOrderFront: nil];
         let _: () = msg_send![ns_window, orderFrontRegardless];
-        let _: () = msg_send![ns_window, setLevel: NSFLOATING_WINDOW_LEVEL];
+        let level = if pinned {
+            NSFLOATING_WINDOW_LEVEL
+        } else {
+            NSNORMAL_WINDOW_LEVEL
+        };
+        let _: () = msg_send![ns_window, setLevel: level];
     }
     Ok(())
 }

@@ -335,7 +335,7 @@ else
 fi
 shot "07-settings-en"
 
-click_rel 296 224   # Dark theme
+click_rel 236 224   # Dark theme (middle of three: Light / Dark / System)
 sleep 0.7
 THEME_SETTING="$(q "SELECT value FROM settings WHERE key='theme'")"
 REPORT_THEME="$(jget "$REPORT" theme 2>/dev/null || echo '?')"
@@ -346,7 +346,10 @@ else
 fi
 shot "08-settings-dark"
 
-click_rel 160 607   # hotkey input
+# Settings grew (font family + window toggles): scroll to the hotkey card first.
+xdotool mousemove "$((WX + 190))" "$((WY + 560))" click --repeat 5 --delay 70 5 >/dev/null 2>&1 || true
+sleep 0.5
+click_rel 160 483   # hotkey input (English/dark layout)
 sleep 0.2
 xdotool key ctrl+a
 xdotool type --delay 15 "Ctrl+Alt+K"
@@ -787,7 +790,9 @@ if wait_ready "$REPORT_UI_RESTORE"; then
   xdotool mousemove "$((WX + 190))" "$((WY + 560))" click --repeat 10 --delay 80 5 >/dev/null 2>&1 || true
   sleep 0.6
   shot "13-settings-data"
-  click_rel 126 554  # Restore latest backup
+  click_rel 126 554  # Restore latest backup -> confirmation dialog
+  sleep 0.5
+  click_rel 304 380  # Confirm restore in dialog
   sleep 1.2
   UI_RESTORE_OK="$(python3 - "$REPORT_UI_RESTORE" "$OUT/data/tips.db" <<'PY'
 import json, os, sqlite3, sys
@@ -865,7 +870,7 @@ PY
 
   click_rel 292 95    # Settings tab (zh labels)
   sleep 0.5
-  click_rel 56 438    # Show debug terminal checkbox
+  click_rel 56 531    # Show debug terminal checkbox (new appearance/preferences layout)
   sleep 0.7
   UI_TERM_ON="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
 import json, sqlite3, sys
@@ -880,8 +885,13 @@ PY
   else
     record "settings debug terminal toggle on" FAIL "$UI_TERM_ON"
   fi
-  click_rel 56 438    # Hide debug terminal again
+  # The terminal panel shrinks the settings viewport: scroll to the checkbox again.
+  xdotool mousemove "$((WX + 190))" "$((WY + 300))" click --repeat 3 --delay 70 5 >/dev/null 2>&1 || true
+  sleep 0.5
+  click_rel 56 295    # Hide debug terminal again
   sleep 0.6
+  xdotool mousemove "$((WX + 190))" "$((WY + 300))" click --repeat 8 --delay 35 4 >/dev/null 2>&1 || true
+  sleep 0.5
   UI_TERM_OFF="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
 import json, sqlite3, sys
 d = json.load(open(sys.argv[1])); ui = d["ui"]
@@ -896,7 +906,7 @@ PY
     record "settings debug terminal toggle off" FAIL "$UI_TERM_OFF"
   fi
 
-  click_rel 168 286   # Font size: 大 16 (Large 16)
+  click_rel 182 286   # Font size: 大 16 (Large 16)
   sleep 0.8
   UI_FONT_OK="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
 import json, sqlite3, sys
@@ -915,12 +925,12 @@ PY
   fi
 
   # Drag opacity slider thumb from 100% to 70% (font=16 layout coordinates).
-  xdotool mousemove "$((WX + 288))" "$((WY + 382))" >/dev/null 2>&1 || true
+  xdotool mousemove "$((WX + 288))" "$((WY + 474))" >/dev/null 2>&1 || true
   sleep 0.2
   xdotool mousedown 1 >/dev/null 2>&1 || true
   sleep 0.2
-  for step in 270 250 230 210 190 170 150 138; do
-    xdotool mousemove "$((WX + step))" "$((WY + 382))" >/dev/null 2>&1 || true
+  for step in 270 250 230 210 190 170 150 130 110 90; do
+    xdotool mousemove "$((WX + step))" "$((WY + 474))" >/dev/null 2>&1 || true
     sleep 0.06
   done
   xdotool mouseup 1 >/dev/null 2>&1 || true
@@ -945,12 +955,12 @@ PY
   sleep 0.5
   MAIN_UI="$(jget "$UI_REPORT" window.raw_handle | sed 's/^x11://')"
   read -r BX BY <<< "$(xwin_xy "$MAIN_UI")"
-  xdotool mousemove "$((BX + 180))" "$((BY + 44))" >/dev/null 2>&1 || true
+  xdotool mousemove "$((BX + 120))" "$((BY + 44))" >/dev/null 2>&1 || true
   sleep 0.2
   xdotool mousedown 1 >/dev/null 2>&1 || true
   sleep 0.25
   for off in 10 20 30 40 50 60 70; do
-    xdotool mousemove "$((BX + 180 + off))" "$((BY + 44 + off * 45 / 70))" >/dev/null 2>&1 || true
+    xdotool mousemove "$((BX + 120 + off))" "$((BY + 44 + off * 45 / 70))" >/dev/null 2>&1 || true
     sleep 0.05
   done
   xdotool mouseup 1 >/dev/null 2>&1 || true
