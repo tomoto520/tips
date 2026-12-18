@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_SYSMENU, WS_THICKFRAME,
 };
 
-use super::ChromeInfo;
+use super::{ChromeInfo, nc_lparam};
 
 fn hwnd(window: &Window) -> Result<isize> {
     let handle = HasWindowHandle::window_handle(window)
@@ -117,6 +117,38 @@ pub fn show_and_focus(window: &Window, pinned: bool) -> Result<()> {
             bail!("SetWindowPos failed while waking window");
         }
         SetForegroundWindow(hwnd as _);
+    }
+    Ok(())
+}
+
+/// Start a native window move loop from a custom titlebar drag area.
+///
+/// GPUI's `PlatformWindow::start_window_move` is a no-op on Windows; mirror
+/// the standard Win32 recipe: release the client mouse capture, then send
+/// `WM_NCLBUTTONDOWN` with `HTCAPTION` so `DefWindowProcW` runs the OS move
+/// loop (including snap, multi-monitor and DPI transitions). `GetCursorPos`
+/// returns physical screen pixels, which is exactly the coordinate space
+/// `WM_NCLBUTTONDOWN` expects, so no logical->physical scaling is applied.
+pub fn start_window_drag(window: &Window) -> Result<()> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, HTCAPTION, SendMessageW, WM_NCLBUTTONDOWN,
+    };
+
+    let hwnd = hwnd(window)?;
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            bail!("GetCursorPos failed before window drag");
+        }
+        let _ = ReleaseCapture();
+        SendMessageW(
+            hwnd as _,
+            WM_NCLBUTTONDOWN,
+            HTCAPTION as usize,
+            nc_lparam(pt.x, pt.y),
+        );
     }
     Ok(())
 }

@@ -1874,9 +1874,13 @@ impl AppView {
 
     fn begin_window_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.report.ui.drag_events += 1;
-        self.report.write(self.report_path.as_deref());
         log::info!("window drag started");
-        window.start_window_move();
+        if let Err(err) = platform::start_window_drag(window) {
+            let message = format!("{err:#}");
+            log::error!("window drag failed: {message}");
+            self.report.errors.push(format!("drag: {message}"));
+        }
+        self.report.write(self.report_path.as_deref());
         cx.notify();
     }
 
