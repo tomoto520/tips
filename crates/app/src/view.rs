@@ -5,18 +5,23 @@
     allow(dead_code, unused_imports, unused_mut, unused_variables)
 )]
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 #[cfg(feature = "gpui-component-ui")]
 use gpui::AppContext as _;
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, CursorStyle, FontWeight, ImageSource,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render,
-    WindowAppearance,
-    ResizeEdge, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, Window,
-    div, hsla, point, px, relative, rems, size,
+    AnyElement, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, FocusHandle, FontWeight,
+    ImageSource, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit,
+    ParentElement, Pixels, Render, WindowAppearance,
+    ResizeEdge, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, StyledImage as _,
+    Subscription,
+    Task, Window, canvas, div, hsla, img, point, px, relative, rems, size,
 };
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use tips_core::db::{Database, Note, Todo};
@@ -45,7 +50,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
-    scroll::ScrollableElement as _,
+    scroll::{ScrollableElement as _, ScrollbarAxis},
     slider::{Slider, SliderEvent, SliderState, SliderValue},
     text::TextView,
 };
@@ -99,6 +104,215 @@ enum NoteMode {
     Preview,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionCtx {
+    Header,
+    Main,
+    Editor,
+    EditorFormat,
+    Todo,
+    Settings,
+}
+
+impl ActionCtx {
+    const ALL: [ActionCtx; 6] = [
+        ActionCtx::Header,
+        ActionCtx::Main,
+        ActionCtx::Editor,
+        ActionCtx::EditorFormat,
+        ActionCtx::Todo,
+        ActionCtx::Settings,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            ActionCtx::Header => "header",
+            ActionCtx::Main => "main",
+            ActionCtx::Editor => "editor",
+            ActionCtx::EditorFormat => "editorFormat",
+            ActionCtx::Todo => "todo",
+            ActionCtx::Settings => "settings",
+        }
+    }
+
+    fn label_key(self) -> &'static str {
+        match self {
+            ActionCtx::Header => "ab.ctx.header",
+            ActionCtx::Main => "ab.ctx.main",
+            ActionCtx::Editor => "ab.ctx.editor",
+            ActionCtx::EditorFormat => "ab.ctx.editorFormat",
+            ActionCtx::Todo => "ab.ctx.todo",
+            ActionCtx::Settings => "ab.ctx.settings",
+        }
+    }
+
+    fn actions(self) -> &'static [ActionDef] {
+        match self {
+            ActionCtx::Header => HEADER_ACTIONS,
+            ActionCtx::Main => MAIN_ACTIONS,
+            ActionCtx::Editor => EDITOR_ACTIONS,
+            ActionCtx::EditorFormat => FORMAT_ACTIONS,
+            ActionCtx::Todo => TODO_ACTIONS,
+            ActionCtx::Settings => SETTINGS_ACTIONS,
+        }
+    }
+
+    fn default_pinned(self) -> &'static [&'static str] {
+        match self {
+            ActionCtx::Header => &["pin", "settings", "minimize"],
+            ActionCtx::Main => &["new-note", "new-todo", "quick", "search"],
+            ActionCtx::Editor => &["edit", "preview", "delete"],
+            ActionCtx::EditorFormat => &["bold", "list", "image"],
+            ActionCtx::Todo => &["copy", "delete"],
+            ActionCtx::Settings => &["appearance", "shortcut", "data"],
+        }
+    }
+}
+
+struct ActionDef {
+    id: &'static str,
+    icon: &'static str,
+    name_key: &'static str,
+    desc_key: &'static str,
+    danger: bool,
+}
+
+const HEADER_ACTIONS: &[ActionDef] = &[
+    ActionDef { id: "pin", icon: "pin", name_key: "ab.name.pin", desc_key: "ab.desc.pin", danger: false },
+    ActionDef { id: "settings", icon: "settings", name_key: "ab.name.settings", desc_key: "ab.desc.settings", danger: false },
+    ActionDef { id: "minimize", icon: "minus", name_key: "ab.name.minimize", desc_key: "ab.desc.minimize", danger: false },
+    ActionDef { id: "quick", icon: "sparkles", name_key: "ab.name.quick", desc_key: "ab.desc.quick", danger: false },
+];
+const MAIN_ACTIONS: &[ActionDef] = &[
+    ActionDef { id: "new-note", icon: "plus", name_key: "ab.name.new_note", desc_key: "ab.desc.new_note", danger: false },
+    ActionDef { id: "new-todo", icon: "list-todo", name_key: "ab.name.new_todo", desc_key: "ab.desc.new_todo", danger: false },
+    ActionDef { id: "quick", icon: "sparkles", name_key: "ab.name.quick", desc_key: "ab.desc.quick", danger: false },
+    ActionDef { id: "search", icon: "search", name_key: "ab.name.search", desc_key: "ab.desc.search", danger: false },
+];
+const EDITOR_ACTIONS: &[ActionDef] = &[
+    ActionDef { id: "edit", icon: "square-pen", name_key: "ab.name.edit", desc_key: "ab.desc.edit", danger: false },
+    ActionDef { id: "preview", icon: "eye", name_key: "ab.name.preview", desc_key: "ab.desc.preview", danger: false },
+    ActionDef { id: "image", icon: "image", name_key: "ab.name.image", desc_key: "ab.desc.image", danger: false },
+    ActionDef { id: "delete", icon: "trash", name_key: "ab.name.delete_note", desc_key: "ab.desc.delete_note", danger: true },
+];
+const FORMAT_ACTIONS: &[ActionDef] = &[
+    ActionDef { id: "heading", icon: "heading-2", name_key: "ab.name.heading", desc_key: "ab.desc.heading", danger: false },
+    ActionDef { id: "bold", icon: "bold", name_key: "ab.name.bold", desc_key: "ab.desc.bold", danger: false },
+    ActionDef { id: "italic", icon: "italic", name_key: "ab.name.italic", desc_key: "ab.desc.italic", danger: false },
+    ActionDef { id: "list", icon: "list", name_key: "ab.name.list", desc_key: "ab.desc.list", danger: false },
+    ActionDef { id: "task", icon: "list-checks", name_key: "ab.name.task", desc_key: "ab.desc.task", danger: false },
+    ActionDef { id: "quote", icon: "quote", name_key: "ab.name.quote", desc_key: "ab.desc.quote", danger: false },
+    ActionDef { id: "code", icon: "code", name_key: "ab.name.code", desc_key: "ab.desc.code", danger: false },
+    ActionDef { id: "link", icon: "link", name_key: "ab.name.link", desc_key: "ab.desc.link", danger: false },
+    ActionDef { id: "image", icon: "image", name_key: "ab.name.image", desc_key: "ab.desc.image", danger: false },
+];
+const TODO_ACTIONS: &[ActionDef] = &[
+    ActionDef { id: "toggle", icon: "check", name_key: "ab.name.toggle_todo", desc_key: "ab.desc.toggle_todo", danger: false },
+    ActionDef { id: "copy", icon: "copy", name_key: "ab.name.copy_todo", desc_key: "ab.desc.copy_todo", danger: false },
+    ActionDef { id: "delete", icon: "trash", name_key: "ab.name.delete_todo", desc_key: "ab.desc.delete_todo", danger: true },
+];
+const SETTINGS_ACTIONS: &[ActionDef] = &[
+    ActionDef { id: "appearance", icon: "sun", name_key: "ab.name.appearance", desc_key: "ab.desc.appearance", danger: false },
+    ActionDef { id: "shortcut", icon: "keyboard", name_key: "ab.name.shortcut", desc_key: "ab.desc.shortcut", danger: false },
+    ActionDef { id: "window", icon: "monitor", name_key: "ab.name.window", desc_key: "ab.desc.window", danger: false },
+    ActionDef { id: "data", icon: "lock", name_key: "ab.name.data", desc_key: "ab.desc.data", danger: false },
+    ActionDef { id: "backup", icon: "upload", name_key: "ab.name.backup", desc_key: "ab.desc.backup", danger: false },
+    ActionDef { id: "export", icon: "download", name_key: "ab.name.export", desc_key: "ab.desc.export", danger: false },
+];
+
+#[derive(Debug, Clone, Copy)]
+struct ActionMenuState {
+    ctx: ActionCtx,
+    todo_id: Option<i64>,
+    anchor: Bounds<Pixels>,
+}
+
+fn action_def(ctx: ActionCtx, id: &str) -> Option<&'static ActionDef> {
+    ctx.actions().iter().find(|def| def.id == id)
+}
+
+fn action_capacity(width: f32) -> u32 {
+    if width <= WIDE_LAYOUT_MIN_WIDTH {
+        2
+    } else {
+        3
+    }
+}
+
+fn default_pinned_actions() -> BTreeMap<String, Vec<String>> {
+    let mut map = BTreeMap::new();
+    for ctx in ActionCtx::ALL {
+        map.insert(
+            ctx.key().to_string(),
+            ctx.default_pinned().iter().map(|id| id.to_string()).collect(),
+        );
+    }
+    map
+}
+
+fn normalize_pinned_actions(raw: Option<&str>) -> BTreeMap<String, Vec<String>> {
+    let mut map = default_pinned_actions();
+    let Some(raw) = raw else {
+        return map;
+    };
+    let Ok(parsed) = serde_json::from_str::<BTreeMap<String, Vec<String>>>(raw) else {
+        return map;
+    };
+    for (key, ids) in parsed {
+        let Some(ctx) = ActionCtx::ALL.iter().copied().find(|ctx| ctx.key() == key) else {
+            continue;
+        };
+        let mut clean = Vec::new();
+        for id in ids {
+            if action_def(ctx, &id).is_some() && !clean.contains(&id) {
+                clean.push(id);
+            }
+        }
+        map.insert(key, clean);
+    }
+    map
+}
+
+fn action_icon_data(name: &str) -> &'static [u8] {
+    match name {
+        "pin" => include_bytes!("../assets/icons/pin.svg") as &'static [u8],
+        "pin-off" => include_bytes!("../assets/icons/pin-off.svg"),
+        "settings" => include_bytes!("../assets/icons/settings.svg"),
+        "minus" => include_bytes!("../assets/icons/minus.svg"),
+        "sparkles" => include_bytes!("../assets/icons/sparkles.svg"),
+        "plus" => include_bytes!("../assets/icons/plus.svg"),
+        "list-todo" => include_bytes!("../assets/icons/list-todo.svg"),
+        "search" => include_bytes!("../assets/icons/search.svg"),
+        "square-pen" => include_bytes!("../assets/icons/square-pen.svg"),
+        "eye" => include_bytes!("../assets/icons/eye.svg"),
+        "image" => include_bytes!("../assets/icons/image.svg"),
+        "trash" => include_bytes!("../assets/icons/trash.svg"),
+        "heading-2" => include_bytes!("../assets/icons/heading-2.svg"),
+        "bold" => include_bytes!("../assets/icons/bold.svg"),
+        "italic" => include_bytes!("../assets/icons/italic.svg"),
+        "list" => include_bytes!("../assets/icons/list.svg"),
+        "list-checks" => include_bytes!("../assets/icons/list-checks.svg"),
+        "quote" => include_bytes!("../assets/icons/quote.svg"),
+        "code" => include_bytes!("../assets/icons/code.svg"),
+        "link" => include_bytes!("../assets/icons/link.svg"),
+        "check" => include_bytes!("../assets/icons/check.svg"),
+        "copy" => include_bytes!("../assets/icons/copy.svg"),
+        "sun" => include_bytes!("../assets/icons/sun.svg"),
+        "keyboard" => include_bytes!("../assets/icons/keyboard.svg"),
+        "monitor" => include_bytes!("../assets/icons/monitor.svg"),
+        "lock" => include_bytes!("../assets/icons/lock.svg"),
+        "upload" => include_bytes!("../assets/icons/upload.svg"),
+        "download" => include_bytes!("../assets/icons/download.svg"),
+        "ellipsis" => include_bytes!("../assets/icons/ellipsis.svg"),
+        _ => include_bytes!("../assets/icons/ellipsis.svg"),
+    }
+}
+
+#[cfg(feature = "gpui-component-ui")]
+fn action_icon(name: &str) -> Icon {
+    Icon::default().data(action_icon_data(name))
+}
+
 pub struct AppView {
     i18n: I18n,
     report: Report,
@@ -147,10 +361,19 @@ pub struct AppView {
     pinned: bool,
     snap_enabled: bool,
     resolved_theme: String,
+    pinned_actions: BTreeMap<String, Vec<String>>,
+    action_menu: Option<ActionMenuState>,
+    action_menu_return_focus: Option<FocusHandle>,
+    root_focus: FocusHandle,
+    action_bar_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    settings_scroll: ScrollHandle,
+    note_search_query: String,
     #[cfg(feature = "gpui-component-ui")]
     opacity_slider: gpui::Entity<SliderState>,
     #[cfg(feature = "gpui-component-ui")]
     title_input: gpui::Entity<InputState>,
+    #[cfg(feature = "gpui-component-ui")]
+    note_search_input: gpui::Entity<InputState>,
     #[cfg(feature = "gpui-component-ui")]
     editor: gpui::Entity<TextareaState>,
     #[cfg(feature = "gpui-component-ui")]
@@ -258,6 +481,9 @@ impl AppView {
         let font_family = parse_font_family_setting(
             db.get_setting("font_family").ok().flatten().as_deref(),
         );
+        let pinned_actions = normalize_pinned_actions(
+            db.get_setting("pinned_actions").ok().flatten().as_deref(),
+        );
         window.set_rem_size(px(font_rem_size(font_size)));
         #[cfg(feature = "gpui-component-ui")]
         apply_component_font_size(font_size, cx);
@@ -283,6 +509,9 @@ impl AppView {
         report.ui.window_resizable = true;
         report.ui.min_window_width = MIN_WINDOW_WIDTH;
         report.ui.min_window_height = MIN_WINDOW_HEIGHT;
+        report.ui.action_bar_capacity =
+            action_capacity(window.bounds().size.width.as_f32());
+        report.ui.pinned_actions = pinned_actions.clone();
         let backup_on_startup = report.backup.on_startup;
         let backup_daily = report.backup.daily;
         let autostart_enabled = autostart::is_enabled();
@@ -317,6 +546,7 @@ impl AppView {
                 Vec::new()
             }
         };
+        report.ui.visible_note_count = notes.len() as u32;
         let selected_note_id = notes.first().map(|note| note.id);
         let (initial_title, initial_body) = selected_note_id
             .and_then(|id| notes.iter().find(|note| note.id == id))
@@ -341,6 +571,7 @@ impl AppView {
         #[cfg(feature = "gpui-component-ui")]
         let (
             title_input,
+            note_search_input,
             editor,
             todo_input,
             hotkey_input,
@@ -351,6 +582,7 @@ impl AppView {
             term_input,
         ) = {
             let title_placeholder = i18n.t("notes.title_placeholder");
+            let search_placeholder = i18n.t("search.placeholder");
             let editor_placeholder = i18n.t("notes.editor_placeholder");
             let todo_placeholder = i18n.t("todos.placeholder");
             let hotkey_placeholder = i18n.t("settings.hotkey.placeholder");
@@ -363,6 +595,9 @@ impl AppView {
                 InputState::new(window, cx)
                     .placeholder(title_placeholder)
                     .default_value(initial_title)
+            });
+            let note_search_input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(search_placeholder)
             });
             let editor = cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -396,6 +631,7 @@ impl AppView {
             });
             (
                 title_input,
+                note_search_input,
                 editor,
                 todo_input,
                 hotkey_input,
@@ -429,6 +665,15 @@ impl AppView {
                     InputEvent::Change => this.on_title_changed(cx),
                     InputEvent::Blur => this.flush_autosave(cx),
                     _ => {}
+                },
+            ));
+            subscriptions.push(cx.subscribe_in(
+                &note_search_input,
+                window,
+                |this, _input, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.on_search_changed(window, cx);
+                    }
                 },
             ));
             subscriptions.push(cx.subscribe_in(
@@ -749,10 +994,19 @@ impl AppView {
             pinned,
             snap_enabled,
             resolved_theme: resolve_theme_name(&initial_theme_owned, cx).to_string(),
+            pinned_actions,
+            action_menu: None,
+            action_menu_return_focus: None,
+            root_focus: cx.focus_handle(),
+            action_bar_bounds: Rc::new(RefCell::new(HashMap::new())),
+            settings_scroll: ScrollHandle::new(),
+            note_search_query: String::new(),
             #[cfg(feature = "gpui-component-ui")]
             opacity_slider,
             #[cfg(feature = "gpui-component-ui")]
             title_input,
+            #[cfg(feature = "gpui-component-ui")]
+            note_search_input,
             #[cfg(feature = "gpui-component-ui")]
             editor,
             #[cfg(feature = "gpui-component-ui")]
@@ -916,6 +1170,9 @@ impl AppView {
     }
 
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.action_menu = None;
+        self.action_menu_return_focus = None;
+        self.report.ui.action_menu_open = None;
         if self.tab == tab {
             return;
         }
@@ -1085,6 +1342,319 @@ impl AppView {
         cx.notify();
     }
 
+    // --- Pinnable action bars ----------------------------------------------
+
+    fn pinned_ids(&self, ctx: ActionCtx) -> Vec<String> {
+        self.pinned_actions
+            .get(ctx.key())
+            .cloned()
+            .unwrap_or_else(|| {
+                ctx.default_pinned()
+                    .iter()
+                    .map(|id| id.to_string())
+                    .collect()
+            })
+    }
+
+    fn is_action_pinned(&self, ctx: ActionCtx, id: &str) -> bool {
+        self.pinned_ids(ctx).iter().any(|item| item == id)
+    }
+
+    fn toggle_action_pin(&mut self, ctx: ActionCtx, id: &str, cx: &mut Context<Self>) {
+        if action_def(ctx, id).is_none() {
+            return;
+        }
+        let mut list = self.pinned_ids(ctx);
+        let pinned = if let Some(pos) = list.iter().position(|item| item == id) {
+            list.remove(pos);
+            false
+        } else {
+            list.insert(0, id.to_string());
+            true
+        };
+        self.pinned_actions.insert(ctx.key().to_string(), list);
+        match serde_json::to_string(&self.pinned_actions) {
+            Ok(raw) => {
+                if let Err(err) = self.db.set_setting("pinned_actions", &raw) {
+                    self.record_error("save pinned actions", err, cx);
+                }
+            }
+            Err(err) => log::error!("serialize pinned actions failed: {err}"),
+        }
+        self.report.ui.pinned_actions = self.pinned_actions.clone();
+        self.report.write(self.report_path.as_deref());
+        log::info!("action pin toggled: ctx={} id={id} pinned={pinned}", ctx.key());
+        cx.notify();
+    }
+
+    fn open_action_menu(
+        &mut self,
+        ctx: ActionCtx,
+        todo_id: Option<i64>,
+        bar_key: &str,
+        fallback: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let anchor = self
+            .action_bar_bounds
+            .borrow()
+            .get(bar_key)
+            .copied()
+            .unwrap_or(fallback);
+        self.action_menu = Some(ActionMenuState {
+            ctx,
+            todo_id,
+            anchor,
+        });
+        // Move keyboard focus to the root so Escape reaches the root handler
+        // even when an input/textarea owned focus when the menu opened.
+        self.action_menu_return_focus = window.focused(cx);
+        window.focus(&self.root_focus, cx);
+        self.report.ui.action_menu_open = Some(ctx.key().to_string());
+        self.report.write(self.report_path.as_deref());
+        cx.notify();
+    }
+
+    fn close_action_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.action_menu.take().is_some() {
+            if let Some(handle) = self.action_menu_return_focus.take() {
+                window.focus(&handle, cx);
+            }
+            self.report.ui.action_menu_open = None;
+            self.report.write(self.report_path.as_deref());
+            cx.notify();
+        }
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn on_search_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "gpui-component-ui")]
+        {
+            self.note_search_query = self
+                .note_search_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+        }
+        let query = self.note_search_query.clone();
+        let visible = self
+            .notes
+            .iter()
+            .filter(|note| note_matches_query(note, &query))
+            .count() as u32;
+        self.report.ui.note_search_query = query.clone();
+        self.report.ui.visible_note_count = visible;
+        self.report.write(self.report_path.as_deref());
+        let selected_matches = self
+            .selected_note_id
+            .and_then(|id| self.notes.iter().find(|note| note.id == id))
+            .is_some_and(|note| note_matches_query(note, &query));
+        if !selected_matches
+            && let Some(first) = self
+                .notes
+                .iter()
+                .find(|note| note_matches_query(note, &query))
+                .map(|note| note.id)
+        {
+            self.select_note(first, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn minimize_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.minimize_window();
+        self.report.ui.minimize_events += 1;
+        self.report.write(self.report_path.as_deref());
+        log::info!("window minimized from header action");
+        cx.notify();
+    }
+
+    fn copy_todo_text(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(todo) = self.todos.iter().find(|todo| todo.id == id) else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(todo.title.clone()));
+        log::info!("todo copied to clipboard: id={id}");
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn apply_markdown_format(
+        &mut self,
+        kind: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.editor.read(cx).value().to_string();
+        let selection = self.editor.read(cx).selected_range();
+        let (next, range) = markdown_format(kind, &current, selection);
+        self.editor.update(cx, |state, cx| {
+            state.replace_all(next, window, cx);
+            state.set_selected_range(range, cx);
+            state.focus(window, cx);
+        });
+        self.report.ui.format_actions += 1;
+        self.report.ui.last_format_action = Some(kind.to_string());
+        self.report.write(self.report_path.as_deref());
+        log::info!("markdown format applied: {kind}");
+        cx.notify();
+    }
+
+    fn scroll_settings_to(&self, card_index: usize, window: &mut Window) {
+        // The scrollbar layer adds a leading child, so cards start at index 1.
+        let first = self.settings_scroll.bounds_for_item(1);
+        let target = self.settings_scroll.bounds_for_item(card_index + 1);
+        if let (Some(first), Some(target)) = (first, target) {
+            let mut offset = self.settings_scroll.offset();
+            offset.y = if card_index == 0 {
+                px(0.)
+            } else {
+                first.top() - target.top()
+            };
+            self.settings_scroll.set_offset(offset);
+            let handle = self.settings_scroll.clone();
+            window.on_next_frame(move |_, _| {
+                handle.set_offset(offset);
+            });
+            window.refresh();
+        } else {
+            self.settings_scroll.scroll_to_top_of_item(card_index + 1);
+        }
+    }
+
+    fn action_active(&self, ctx: ActionCtx, id: &str, _todo_id: Option<i64>) -> bool {
+        match (ctx, id) {
+            (ActionCtx::Header, "pin") => self.pinned,
+            (ActionCtx::Header, "settings") => self.tab == Tab::Settings,
+            (ActionCtx::Editor, "edit") => self.note_mode == NoteMode::Edit,
+            (ActionCtx::Editor, "preview") => self.note_mode == NoteMode::Preview,
+            (ActionCtx::Editor, "image") | (ActionCtx::EditorFormat, "image") => {
+                self.image_dialog_open
+            }
+            _ => false,
+        }
+    }
+
+    fn action_tooltip(&self, ctx: ActionCtx, id: &str) -> String {
+        if ctx == ActionCtx::Header && id == "pin" {
+            return self.i18n.t(if self.pinned {
+                "notes.pin_action.tooltip.pinned"
+            } else {
+                "notes.pin_action.tooltip.unpinned"
+            });
+        }
+        action_def(ctx, id)
+            .map(|def| self.i18n.t(def.name_key))
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn run_action(
+        &mut self,
+        ctx: ActionCtx,
+        id: &str,
+        todo_id: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_action_menu(window, cx);
+        log::info!("action run: ctx={} id={id}", ctx.key());
+        match (ctx, id) {
+            (ActionCtx::Header, "pin") => {
+                let target = !self.pinned;
+                self.set_pinned(target, window, cx);
+            }
+            (ActionCtx::Header, "settings") => self.set_tab(Tab::Settings, cx),
+            (ActionCtx::Header, "minimize") => self.minimize_window(window, cx),
+            (ActionCtx::Header, "quick") => {
+                self.open_quick_capture(QuickKind::Note, window, cx);
+            }
+            (ActionCtx::Main, "new-note") => {
+                self.set_tab(Tab::Notes, cx);
+                self.new_note(window, cx);
+            }
+            (ActionCtx::Main, "new-todo") => {
+                self.set_tab(Tab::Todos, cx);
+                self.todo_input
+                    .update(cx, |state, cx| state.focus(window, cx));
+                cx.notify();
+            }
+            (ActionCtx::Main, "quick") => {
+                self.open_quick_capture(QuickKind::Note, window, cx);
+            }
+            (ActionCtx::Main, "search") => {
+                self.set_tab(Tab::Notes, cx);
+                self.note_search_input
+                    .update(cx, |state, cx| state.focus(window, cx));
+                cx.notify();
+            }
+            (ActionCtx::Editor, "edit") => {
+                self.note_mode = NoteMode::Edit;
+                cx.notify();
+            }
+            (ActionCtx::Editor, "preview") => {
+                self.note_mode = NoteMode::Preview;
+                cx.notify();
+            }
+            (ActionCtx::Editor, "image") => {
+                self.note_mode = NoteMode::Edit;
+                self.start_image_picker(window, cx);
+            }
+            (ActionCtx::Editor, "delete") => self.delete_selected_note(window, cx),
+            (ActionCtx::EditorFormat, "image") => {
+                self.note_mode = NoteMode::Edit;
+                self.start_image_picker(window, cx);
+            }
+            (ActionCtx::EditorFormat, kind) => {
+                self.apply_markdown_format(kind, window, cx);
+            }
+            (ActionCtx::Todo, "toggle") => {
+                if let Some(id) = todo_id {
+                    let completed = self
+                        .todos
+                        .iter()
+                        .find(|todo| todo.id == id)
+                        .is_some_and(|todo| todo.completed);
+                    self.toggle_todo(id, !completed, cx);
+                }
+            }
+            (ActionCtx::Todo, "copy") => {
+                if let Some(id) = todo_id {
+                    self.copy_todo_text(id, cx);
+                }
+            }
+            (ActionCtx::Todo, "delete") => {
+                if let Some(id) = todo_id {
+                    self.delete_todo(id, cx);
+                }
+            }
+            (ActionCtx::Settings, "appearance") => {
+                self.scroll_settings_to(0, window);
+                cx.notify();
+            }
+            (ActionCtx::Settings, "window") => {
+                self.scroll_settings_to(1, window);
+                cx.notify();
+            }
+            (ActionCtx::Settings, "shortcut") => {
+                self.scroll_settings_to(2, window);
+                cx.notify();
+            }
+            (ActionCtx::Settings, "data") => {
+                self.scroll_settings_to(3, window);
+                cx.notify();
+            }
+            (ActionCtx::Settings, "backup") => {
+                self.data_error = None;
+                self.restore_dialog_open = true;
+                cx.notify();
+            }
+            (ActionCtx::Settings, "export") => self.run_export(cx),
+            _ => {}
+        }
+    }
+
     fn debug_terminal_visible(&self) -> bool {
         debug_terminal_visible(self.debug_terminal_enabled, self.debug_terminal_forced)
     }
@@ -1177,12 +1747,16 @@ impl AppView {
             .map(|raw| parse_bool_setting(Some(&raw)))
             .unwrap_or(true);
         let schedule = backup::read_schedule(&self.db);
+        let pinned_actions = normalize_pinned_actions(
+            self.db.get_setting("pinned_actions").ok().flatten().as_deref(),
+        );
         self.opacity_percent = opacity;
         self.font_size = font_size;
         self.font_family = font_family.to_string();
         self.debug_terminal_enabled = debug_terminal;
         self.pinned = pinned;
         self.snap_enabled = snap_enabled;
+        self.pinned_actions = pinned_actions;
         self.backup_on_startup = schedule.on_startup;
         self.backup_daily = schedule.daily;
         window.set_rem_size(px(font_rem_size(font_size)));
@@ -1209,6 +1783,8 @@ impl AppView {
         self.report.ui.resolved_theme = resolved.to_string();
         self.report.ui.debug_terminal_enabled = debug_terminal;
         self.report.ui.debug_terminal_visible = self.debug_terminal_visible();
+        self.report.ui.pinned_actions = self.pinned_actions.clone();
+        self.report.write(self.report_path.as_deref());
         cx.notify();
     }
 
@@ -2436,15 +3012,19 @@ impl AppView {
         let border = cx.theme().border;
         let width = window.bounds().size.width.as_f32();
         let layout_mode = layout_mode_for_width(width);
-        if self.report.ui.layout_mode != layout_mode {
+        let capacity = action_capacity(width);
+        if self.report.ui.layout_mode != layout_mode
+            || self.report.ui.action_bar_capacity != capacity
+        {
             self.report.ui.layout_mode = layout_mode.to_string();
+            self.report.ui.action_bar_capacity = capacity;
             self.report.write(self.report_path.as_deref());
         }
 
         let content = match self.tab {
             Tab::Notes => self.render_notes(width, window, cx),
-            Tab::Todos => self.render_todos(cx),
-            Tab::Settings => self.render_settings(window, cx),
+            Tab::Todos => self.render_todos(width, cx),
+            Tab::Settings => self.render_settings(window, width, cx),
         };
 
         let opacity = self.opacity_percent as f32 / 100.0;
@@ -2455,6 +3035,7 @@ impl AppView {
         };
         let mut root = div()
             .id("app-root")
+            .track_focus(&self.root_focus)
             .relative()
             .size_full()
             .flex()
@@ -2467,6 +3048,10 @@ impl AppView {
             .border_color(border)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
+                if key == "escape" && this.action_menu.is_some() {
+                    this.close_action_menu(window, cx);
+                    return;
+                }
                 if event.keystroke.modifiers.control
                     && matches!(key, "`" | "grave" | "backquote")
                 {
@@ -2480,7 +3065,7 @@ impl AppView {
                     }
                 }
             }))
-            .child(self.render_header(cx))
+            .child(self.render_header(width, cx))
             .child(self.render_tabs(window, cx))
             .child(
                 div()
@@ -2488,7 +3073,9 @@ impl AppView {
                     .min_h(px(0.))
                     .flex()
                     .flex_col()
-                    .p_3()
+                    .px_3()
+                    .pt_2()
+                    .pb_3()
                     .child(content),
             );
 
@@ -2496,6 +3083,9 @@ impl AppView {
             root = root.child(self.render_debug_terminal(window, cx));
         }
         root = root.child(self.render_resize_handles(cx));
+        if self.action_menu.is_some() {
+            root = root.child(self.render_action_menu(window, cx));
+        }
         if self.image_dialog_open {
             root = root.child(self.render_image_dialog(cx));
         }
@@ -2509,22 +3099,360 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_header(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_action_bar(
+        &mut self,
+        ctx: ActionCtx,
+        todo_id: Option<i64>,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted;
+        let muted_foreground = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let danger = cx.theme().danger;
+        let capacity = action_capacity(width) as usize;
+        let pinned = self.pinned_ids(ctx);
+        let visible: Vec<&'static ActionDef> = pinned
+            .iter()
+            .filter_map(|id| action_def(ctx, id))
+            .take(capacity)
+            .collect();
+        let bar_key = match todo_id {
+            Some(id) => format!("{}:{id}", ctx.key()),
+            None => ctx.key().to_string(),
+        };
+        let bounds_rc = self.action_bar_bounds.clone();
+        let probe_key = bar_key.clone();
+        let probe = canvas(
+            move |bounds, _, _| bounds,
+            move |_paint_bounds, bounds: Bounds<Pixels>, _, _| {
+                bounds_rc.borrow_mut().insert(probe_key.clone(), bounds);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let mut bar = div()
+            .id(SharedString::from(format!("ab-bar-{bar_key}")))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_shrink_0()
+            .child(probe);
+        for def in visible {
+            let active = self.action_active(ctx, def.id, todo_id);
+            let tooltip = self.action_tooltip(ctx, def.id);
+            let icon_name = if ctx == ActionCtx::Header && def.id == "pin" && !self.pinned {
+                "pin-off"
+            } else {
+                def.icon
+            };
+            let mut button = Button::new(SharedString::from(format!(
+                "ab-{bar_key}-{}",
+                def.id
+            )))
+            .icon(action_icon(icon_name))
+            .tooltip(tooltip.clone())
+            .accessibility_label(tooltip)
+            .compact();
+            if ctx == ActionCtx::Header && def.id == "pin" {
+                if self.pinned {
+                    button = button.primary();
+                } else {
+                    button = button
+                        .ghost()
+                        .border_1()
+                        .border_dashed()
+                        .border_color(border);
+                }
+            } else if active {
+                button = button.secondary();
+            } else {
+                button = button.ghost();
+                if def.danger {
+                    button = button.text_color(danger);
+                }
+            }
+            let def_id = def.id;
+            button = button.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.run_action(ctx, def_id, todo_id, window, cx);
+            }));
+            bar = bar.child(button);
+        }
+        let menu_open = self
+            .action_menu
+            .is_some_and(|menu| menu.ctx == ctx && menu.todo_id == todo_id);
+        let more_tip = self.i18n.t("ab.more_tip");
+        let more_label = self.i18n.t("ab.more");
+        let mut more = Button::new(SharedString::from(format!("ab-more-{bar_key}")))
+            .icon(action_icon("ellipsis"))
+            .tooltip(more_tip)
+            .accessibility_label(more_label)
+            .compact();
+        more = if menu_open {
+            more.secondary()
+        } else {
+            more.ghost().bg(muted)
+        };
+        let fallback = Bounds::new(
+            point(px((width - 44.0).max(8.0)), px(52.0)),
+            size(px(32.0), px(32.0)),
+        );
+        let open_key = bar_key;
+        more = more.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            if this
+                .action_menu
+                .is_some_and(|menu| menu.ctx == ctx && menu.todo_id == todo_id)
+            {
+                this.close_action_menu(window, cx);
+            } else {
+                this.open_action_menu(ctx, todo_id, &open_key, fallback, window, cx);
+            }
+        }));
+        bar = bar.child(more);
+        let _ = muted_foreground;
+        bar.into_any_element()
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn render_action_menu(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(menu) = self.action_menu else {
+            return div().into_any_element();
+        };
+        let popover = cx.theme().popover;
+        let foreground = cx.theme().foreground;
+        let muted = cx.theme().muted;
+        let muted_foreground = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let danger = cx.theme().danger;
+        let viewport = window.bounds().size;
+        let vw = viewport.width.as_f32();
+        let vh = viewport.height.as_f32();
+        let menu_w = 300.0_f32.min((vw - 16.0).max(200.0));
+        let actions = menu.ctx.actions();
+        let row_h = 58.0_f32;
+        let head_h = 34.0_f32;
+        let foot_h = 44.0_f32;
+        let max_list_h = (vh - 16.0 - head_h - foot_h).max(120.0);
+        let est_list_h = (actions.len() as f32 * row_h).min(max_list_h);
+        let est_menu_h = head_h + est_list_h + foot_h + 1.0;
+        let anchor = menu.anchor;
+        let anchor_right = anchor.origin.x.as_f32() + anchor.size.width.as_f32();
+        let left = (anchor_right - menu_w).clamp(8.0, (vw - menu_w - 8.0).max(8.0));
+        let mut top = anchor.origin.y.as_f32() + anchor.size.height.as_f32() + 6.0;
+        if top + est_menu_h > vh - 8.0 {
+            top = (anchor.origin.y.as_f32() - est_menu_h - 6.0).max(8.0);
+        }
+        top = top.min((vh - 8.0 - est_menu_h).max(8.0));
+
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!(
+                        "{} · {}",
+                        self.i18n.t("ab.menu_title"),
+                        self.i18n.t(menu.ctx.label_key())
+                    )),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted_foreground)
+                    .truncate()
+                    .child(self.i18n.t("ab.menu_hint")),
+            );
+
+        let mut list = div()
+            .id("ab-menu-list")
+            .flex()
+            .flex_col()
+            .overflow_y_scrollbar()
+            .max_h(px(max_list_h))
+            .py_1();
+        for def in actions {
+            let pinned_on = self.is_action_pinned(menu.ctx, def.id);
+            let active = self.action_active(menu.ctx, def.id, menu.todo_id);
+            let name = self.i18n.t(def.name_key);
+            let desc = self.i18n.t(def.desc_key);
+            let pin_tip = if pinned_on {
+                self.i18n.tf("ab.pin_off_named", &[("name", &name)])
+            } else {
+                self.i18n.tf("ab.pin_on_named", &[("name", &name)])
+            };
+            let pin_icon_name = if pinned_on { "pin" } else { "pin-off" };
+            let icon_color = if def.danger {
+                danger
+            } else if active {
+                foreground
+            } else {
+                muted_foreground
+            };
+            let row_suffix = menu.todo_id.unwrap_or(0);
+            let row_id = SharedString::from(format!(
+                "ab-row-{}-{}-{row_suffix}",
+                menu.ctx.key(),
+                def.id
+            ));
+            let row = div()
+                .id(row_id)
+                .flex()
+                .items_center()
+                .gap_2()
+                .mx_1()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .when(active, |el| el.bg(muted))
+                .hover(move |style| style.bg(muted))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.run_action(menu.ctx, def.id, menu.todo_id, window, cx);
+                }))
+                .child(
+                    div()
+                        .size(px(26.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .rounded_md()
+                        .bg(muted)
+                        .text_color(icon_color)
+                        .child(
+                            Icon::default()
+                                .data(action_icon_data(def.icon))
+                                .size(px(15.)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .line_height(rems(1.25))
+                                .when(def.danger, |el| el.text_color(danger))
+                                .child(name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted_foreground)
+                                .line_height(rems(1.3))
+                                .line_clamp(2)
+                                .child(desc),
+                        ),
+                )
+                .child({
+                    let mut pin_button = Button::new(SharedString::from(format!(
+                        "ab-pin-{}-{}-{row_suffix}",
+                        menu.ctx.key(),
+                        def.id
+                    )))
+                    .icon(action_icon(pin_icon_name))
+                    .tooltip(pin_tip.clone())
+                    .accessibility_label(pin_tip)
+                    .compact();
+                    pin_button = if pinned_on {
+                        pin_button.secondary()
+                    } else {
+                        pin_button
+                            .ghost()
+                            .border_1()
+                            .border_dashed()
+                            .border_color(border)
+                    };
+                    pin_button.on_click(cx.listener(move |this, _, _window, cx| {
+                        cx.stop_propagation();
+                        this.toggle_action_pin(menu.ctx, def.id, cx);
+                    }))
+                });
+            list = list.child(row);
+        }
+
+        let pinned_count = self.pinned_ids(menu.ctx).len().to_string();
+        let capacity = action_capacity(vw).to_string();
+        let foot = div()
+            .px_3()
+            .py(px(6.))
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(border)
+            .text_xs()
+            .line_height(rems(1.3))
+            .text_color(muted_foreground)
+            .child(self.i18n.tf(
+                "ab.menu_footer",
+                &[("p", &pinned_count), ("n", &capacity)],
+            ));
+
+        let card = div()
+            .id("ab-menu")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(menu_w))
+            .max_h(px((vh - 16.0).max(120.0)))
+            .occlude()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
+            .bg(popover)
+            .text_color(foreground)
+            .shadow_lg()
+            .child(head)
+            .child(list)
+            .child(foot);
+
+        div()
+            .id("ab-menu-layer")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(
+                div()
+                    .id("ab-menu-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .occlude()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.close_action_menu(window, cx);
+                    })),
+            )
+            .child(card)
+            .into_any_element()
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn render_header(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let background = cx.theme().background;
         let border = cx.theme().border;
         let primary = cx.theme().primary;
         let primary_foreground = cx.theme().primary_foreground;
-        let muted_foreground = cx.theme().muted_foreground;
-        let pin_tooltip = self.i18n.t(if self.pinned {
-            "header.pin.tooltip.pinned"
-        } else {
-            "header.pin.tooltip.unpinned"
-        });
-        let pin_icon = Icon::default().data(if self.pinned {
-            include_bytes!("../assets/icons/pin.svg")
-        } else {
-            include_bytes!("../assets/icons/pin-off.svg")
-        });
         let next_locale = match self.i18n.locale() {
             Locale::ZhCn => Locale::En,
             Locale::En => Locale::ZhCn,
@@ -2588,38 +3516,8 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted_foreground)
-                            .child("⋮⋮"),
-                    )
-                    .child(
-                        Button::new("header-quick")
-                            .label(self.i18n.t("header.quick"))
-                            .ghost()
-                            .compact()
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.open_quick_capture(QuickKind::Note, window, cx)
-                                },
-                            )),
-                    )
-                    .child(
-                        Button::new("header-pin")
-                            .icon(pin_icon)
-                            .tooltip(pin_tooltip.clone())
-                            .accessibility_label(pin_tooltip)
-                            .when(self.pinned, |b| b.secondary())
-                            .when(!self.pinned, |b| b.ghost())
-                            .compact()
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    let target = !this.pinned;
-                                    this.set_pinned(target, window, cx);
-                                },
-                            )),
-                    )
+                    .flex_shrink_0()
+                    .child(self.render_action_bar(ActionCtx::Header, None, width, cx))
                     .child(
                         Button::new("header-lang-toggle")
                             .label(switch_label)
@@ -2707,9 +3605,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let muted_foreground = cx.theme().muted_foreground;
+        let meta_icon = cx.theme().muted_foreground;
         let background = cx.theme().background;
         let border = cx.theme().border;
-        let muted_foreground = cx.theme().muted_foreground;
         let list_hover = cx.theme().list_hover;
         let list_active = cx.theme().list_active;
         let list_active_border = cx.theme().list_active_border;
@@ -2719,16 +3618,17 @@ impl AppView {
             .i18n
             .tf("notes.count", &[("count", &self.notes.len().to_string())]);
         let heading = self.i18n.t("notes.heading");
-        let new_label = self.i18n.t("notes.new");
         let untitled = self.i18n.t("notes.untitled");
         let empty_label = self.i18n.t("notes.empty");
-        let empty_action = self.i18n.t("notes.empty_action");
+        let search_empty_label = self.i18n.t("search.empty");
         let selected = self.selected_note_id;
         let notes = self.notes.clone();
         let empty = notes.is_empty();
+        let query = self.note_search_query.clone();
         let reading_font = reading_font_family(&self.font_family);
+        let now = now_ms();
 
-        let mut top = div()
+        let top = div()
             .flex()
             .items_center()
             .justify_between()
@@ -2744,7 +3644,7 @@ impl AppView {
                         div()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(rems(1.25))
+                            .line_height(rems(1.2))
                             .truncate()
                             .child(heading),
                     )
@@ -2752,51 +3652,71 @@ impl AppView {
                         div()
                             .text_xs()
                             .text_color(muted_foreground)
-                            .line_height(rems(1.35))
+                            .line_height(rems(1.2))
                             .child(count_label),
                     ),
-            );
+            )
+            .child(self.render_action_bar(ActionCtx::Main, None, width, cx));
+
+        let mut page = div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(top);
+
         if !empty {
-            top = top.child(
-                Button::new("notes-new")
-                    .label(new_label)
-                    .primary()
-                    .compact()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.new_note(window, cx)
-                    })),
+            page = page.child(
+                div()
+                    .flex_shrink_0()
+                    .child(
+                        Input::new(&self.note_search_input)
+                            .h(px(34.))
+                            .w_full(),
+                    ),
             );
         }
+
+        let visible_notes: Vec<Note> = notes
+            .into_iter()
+            .filter(|note| note_matches_query(note, &query))
+            .collect();
+        let no_matches = !empty && visible_notes.is_empty();
 
         let mut list = div()
             .id("mvp-notes-list")
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(8.))
             .min_h(px(0.))
             .overflow_y_scrollbar()
             .when(wide, |el| {
-                el.w(px(220.))
+                el.w(px(224.))
                     .h_full()
                     .flex_shrink_0()
                     .pr_1()
             })
             .when(!wide, |el| {
                 el.w_full()
-                    .h(relative(0.42))
-                    .min_h(px(132.))
-                    .max_h(px(280.))
+                    .h(relative(0.40))
+                    .min_h(px(128.))
+                    .max_h(px(260.))
                     .flex_shrink_0()
             });
-        for note in notes {
+        for note in &visible_notes {
             let is_selected = selected == Some(note.id);
             let title = if note.title.trim().is_empty() {
                 untitled.clone()
             } else {
                 note.title.clone()
             };
-            let summary = note_summary(&note.body, 42);
+            let summary = note_summary(&note.body, 60);
             let id = note.id;
+            let image_count = count_markdown_images(&note.body);
+            let task_count = count_markdown_tasks(&note.body);
+            let thumbnail = first_image_path(&note.body, &self.data_dir);
+            let time_label = relative_time_label(&self.i18n, &note.updated_at, now);
             let focus_handle = window
                 .use_keyed_state(
                     SharedString::from(format!("mvp-note-focus-{id}")),
@@ -2808,17 +3728,101 @@ impl AppView {
                 .tab_index(0)
                 .tab_stop(true);
             let focused = focus_handle.is_focused(window);
-            let mut card = div()
+            let mut body_col = div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .flex_1()
+                .min_w(px(0.))
+                .child(
+                    div()
+                        .text_sm()
+                        .line_height(rems(1.2))
+                        .font_weight(if is_selected {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .truncate()
+                        .child(title),
+                );
+            if !summary.is_empty() {
+                body_col = body_col.child(
+                    div()
+                        .text_xs()
+                        .line_height(rems(1.3))
+                        .text_color(muted_foreground)
+                        .line_clamp(2)
+                        .child(summary),
+                );
+            }
+            let mut main_row = div().flex().items_start().gap_2().w_full().min_w(px(0.)).child(body_col);
+            if let Some(path) = thumbnail {
+                main_row = main_row.child(
+                    div()
+                        .size(px(40.))
+                        .flex_shrink_0()
+                        .rounded_md()
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(border)
+                        .child(
+                            img(ImageSource::from(path))
+                                .size_full()
+                                .object_fit(ObjectFit::Cover),
+                        ),
+                );
+            }
+            let mut meta = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .line_height(rems(1.1))
+                .text_color(muted_foreground)
+                .child(div().child(time_label));
+            if image_count > 0 {
+                meta = meta.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .child(
+                            Icon::default()
+                                .data(action_icon_data("image"))
+                                .size(px(12.))
+                                .text_color(meta_icon),
+                        )
+                        .child(image_count.to_string()),
+                );
+            }
+            if task_count > 0 {
+                meta = meta.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .child(
+                            Icon::default()
+                                .data(action_icon_data("list-checks"))
+                                .size(px(12.))
+                                .text_color(meta_icon),
+                        )
+                        .child(task_count.to_string()),
+                );
+            }
+            let card = div()
                 .id(SharedString::from(format!("mvp-note-card-{id}")))
                 .track_focus(&focus_handle)
                 .tab_index(0)
                 .tab_stop(true)
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(px(6.))
+                .w_full()
                 .flex_shrink_0()
-                .px_2()
-                .py_2()
+                .px(px(12.))
+                .py(px(10.))
                 .rounded_md()
                 .border_1()
                 .cursor_pointer()
@@ -2835,73 +3839,37 @@ impl AppView {
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select_note(id, window, cx)
                 }))
-                .child(
-                    div()
-                        .text_sm()
-                        .line_height(rems(1.3))
-                        .font_weight(if is_selected {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .truncate()
-                        .child(title),
-                );
-            if is_selected {
-                card = card.shadow_xs();
-            }
-            if !summary.is_empty() {
-                card = card.child(
-                    div()
-                        .text_xs()
-                        .line_height(rems(1.35))
-                        .text_color(muted_foreground)
-                        .truncate()
-                        .child(summary),
-                );
-            }
+                .child(main_row)
+                .child(meta);
             list = list.child(card);
         }
 
-        let editor_area = if self.selected_note_id.is_some() {
-            self.render_note_editor(cx)
+        let editor_area = if self.selected_note_id.is_some() && !no_matches {
+            self.render_note_editor(width, cx)
         } else {
+            let label = if no_matches {
+                search_empty_label
+            } else {
+                empty_label
+            };
             div()
                 .flex_1()
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .flex()
-                .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_2()
                 .child(
                     div()
                         .text_sm()
-                        .line_height(rems(1.45))
+                        .line_height(rems(1.4))
                         .text_color(muted_foreground)
-                        .child(empty_label.clone()),
-                )
-                .child(
-                    Button::new("notes-empty-new")
-                        .label(empty_action)
-                        .primary()
-                        .compact()
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.new_note(window, cx)
-                        })),
+                        .child(label),
                 )
                 .into_any_element()
         };
 
-        let mut page = div()
-            .flex_1()
-            .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(top);
-        if empty {
+        if empty || no_matches {
             page = page.child(editor_area);
         } else if wide {
             page = page.child(
@@ -2921,7 +3889,7 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_note_editor(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_note_editor(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let background = cx.theme().background;
         let border = cx.theme().border;
         let danger = cx.theme().danger;
@@ -2929,10 +3897,6 @@ impl AppView {
         let reading_font = reading_font_family(&self.font_family);
         let mode = self.note_mode;
 
-        let edit_label = self.i18n.t("notes.mode.edit");
-        let preview_label = self.i18n.t("notes.mode.preview");
-        let image_label = self.i18n.t("notes.insert_image");
-        let delete_label = self.i18n.t("notes.delete");
         let save_status = if let Some(err) = &self.save_error {
             truncate(err, 28)
         } else if self.dirty {
@@ -2956,15 +3920,6 @@ impl AppView {
                     .flex_1()
                     .min_w(px(0.))
                     .child(Input::new(&self.title_input).w_full()),
-            )
-            .child(
-                Button::new("note-delete")
-                    .label(delete_label)
-                    .compact()
-                    .ghost()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.delete_selected_note(window, cx)
-                    })),
             );
 
         let toolbar = div()
@@ -2973,56 +3928,32 @@ impl AppView {
             .justify_between()
             .gap_2()
             .flex_shrink_0()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .min_w(px(0.))
-                    .child(
-                        Button::new("note-mode-edit")
-                            .label(edit_label)
-                            .compact()
-                            .when(mode == NoteMode::Edit, |button| button.secondary())
-                            .when(mode != NoteMode::Edit, |button| button.ghost())
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.note_mode = NoteMode::Edit;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("note-mode-preview")
-                            .label(preview_label)
-                            .compact()
-                            .when(mode == NoteMode::Preview, |button| button.secondary())
-                            .when(mode != NoteMode::Preview, |button| button.ghost())
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.note_mode = NoteMode::Preview;
-                                cx.notify();
-                            })),
-                    )
-                    .when(mode == NoteMode::Edit, |row| {
-                        row.child(
-                            Button::new("note-insert-image")
-                                .label(image_label)
-                                .compact()
-                                .ghost()
-                                .on_click(cx.listener(
-                                    |this, _: &ClickEvent, window, cx| {
-                                        this.start_image_picker(window, cx)
-                                    },
-                                )),
-                        )
-                    }),
-            )
+            .child(self.render_action_bar(ActionCtx::Editor, None, width, cx))
             .child(
                 div()
                     .text_xs()
                     .text_color(status_color)
-                    .line_height(rems(1.35))
+                    .line_height(rems(1.2))
                     .truncate()
                     .child(save_status),
             );
+
+        let format_bar = if mode == NoteMode::Edit {
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .flex_shrink_0()
+                .child(self.render_action_bar(
+                    ActionCtx::EditorFormat,
+                    None,
+                    width,
+                    cx,
+                ))
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
 
         let body = match mode {
             NoteMode::Edit => div()
@@ -3080,21 +4011,23 @@ impl AppView {
             }
         };
 
-        div()
+        let mut stack = div()
             .flex_1()
             .min_h(px(0.))
             .min_w(px(0.))
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(6.))
             .child(title_row)
-            .child(toolbar)
-            .child(body)
-            .into_any_element()
+            .child(toolbar);
+        if mode == NoteMode::Edit {
+            stack = stack.child(format_bar);
+        }
+        stack.child(body).into_any_element()
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_todos(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_todos(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let background = cx.theme().background;
         let border = cx.theme().border;
         let foreground = cx.theme().foreground;
@@ -3102,7 +4035,6 @@ impl AppView {
 
         let heading = self.i18n.t("todos.heading");
         let add_label = self.i18n.t("todos.add");
-        let delete_label = self.i18n.t("todos.delete");
         let empty_label = self.i18n.t("todos.empty");
         let done = self.todos.iter().filter(|todo| todo.completed).count();
         let total = self.todos.len();
@@ -3114,23 +4046,32 @@ impl AppView {
 
         let top = div()
             .flex()
-            .items_baseline()
+            .items_center()
             .justify_between()
+            .gap_2()
             .flex_shrink_0()
             .child(
                 div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(rems(1.25))
-                    .child(heading),
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .min_w(px(0.))
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(rems(1.2))
+                            .child(heading),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted_foreground)
+                            .line_height(rems(1.2))
+                            .child(count_label),
+                    ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted_foreground)
-                    .line_height(rems(1.35))
-                    .child(count_label),
-            );
+            .child(self.render_action_bar(ActionCtx::Main, None, width, cx));
 
         let add_row = div()
             .flex()
@@ -3159,7 +4100,7 @@ impl AppView {
             .min_h(px(0.))
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(8.))
             .overflow_y_scrollbar();
         if todos.is_empty() {
             list = list.child(
@@ -3182,13 +4123,12 @@ impl AppView {
                     .items_center()
                     .gap_2()
                     .flex_shrink_0()
-                    .px_2()
-                    .py_2()
+                    .px(px(10.))
+                    .py(px(8.))
                     .rounded_md()
                     .border_1()
                     .border_color(border)
                     .bg(background)
-                    .shadow_xs()
                     .child(
                         Checkbox::new(SharedString::from(format!("mvp-todo-check-{id}")))
                             .checked(completed)
@@ -3221,17 +4161,12 @@ impl AppView {
                             ))
                             .child(todo.title),
                     )
-                    .child(
-                        Button::new(SharedString::from(format!("mvp-todo-delete-{id}")))
-                            .label("×")
-                            .tooltip(delete_label.clone())
-                            .accessibility_label(delete_label.clone())
-                            .compact()
-                            .ghost()
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.delete_todo(id, cx)
-                            })),
-                    ),
+                    .child(self.render_action_bar(
+                        ActionCtx::Todo,
+                        Some(id),
+                        width,
+                        cx,
+                    )),
             );
         }
 
@@ -3248,7 +4183,12 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_settings(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_settings(
+        &mut self,
+        _window: &mut Window,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let background = cx.theme().background;
         let border = cx.theme().border;
         let muted_foreground = cx.theme().muted_foreground;
@@ -3700,18 +4640,44 @@ impl AppView {
             );
         }
 
+        let top = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .line_height(rems(1.2))
+                    .child(self.i18n.t("settings.heading")),
+            )
+            .child(self.render_action_bar(ActionCtx::Settings, None, width, cx));
+
         div()
-            .id("mvp-settings-scroll")
             .flex_1()
             .min_h(px(0.))
-            .overflow_y_scrollbar()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(appearance_card)
-            .child(general_card)
-            .child(hotkey_card)
-            .child(data_card)
+            .gap_2()
+            .child(top)
+            .child(
+                div()
+                    .id("mvp-settings-scroll")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.settings_scroll)
+                    .scrollbar(&self.settings_scroll, ScrollbarAxis::Vertical)
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(appearance_card)
+                    .child(general_card)
+                    .child(hotkey_card)
+                    .child(data_card),
+            )
             .into_any_element()
     }
 
@@ -4906,6 +5872,285 @@ pub fn i18n_report(i18n: &I18n) -> crate::report::I18nReport {
     }
 }
 
+fn note_matches_query(note: &Note, query: &str) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return true;
+    }
+    let needle = query.to_lowercase();
+    note.title.to_lowercase().contains(&needle) || note.body.to_lowercase().contains(&needle)
+}
+
+fn strip_line_prefixes<'a>(mut text: &'a str, prefixes: &[&str]) -> &'a str {
+    loop {
+        if let Some(prefix) = prefixes.iter().find(|prefix| text.starts_with(**prefix)) {
+            text = &text[prefix.len()..];
+        } else {
+            return text;
+        }
+    }
+}
+
+fn markdown_format(kind: &str, text: &str, selection: Range<usize>) -> (String, Range<usize>) {
+    let len = text.len();
+    let start = selection.start.min(len);
+    let end = selection.end.min(len).max(start);
+    let selected = &text[start..end];
+    match kind {
+        "heading" | "list" | "task" | "quote" => {
+            let line_start = text[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let line_end = text[start..]
+                .find('\n')
+                .map(|i| start + i)
+                .unwrap_or(len);
+            let line = &text[line_start..line_end];
+            let indent_len = line.len() - line.trim_start().len();
+            let (indent, rest) = line.split_at(indent_len);
+            let (new_rest, delta) = match kind {
+                "heading" => {
+                    if let Some(stripped) = rest.strip_prefix("## ") {
+                        (stripped.to_string(), -3isize)
+                    } else {
+                        let stripped = strip_line_prefixes(
+                            rest,
+                            &["###### ", "##### ", "#### ", "### ", "## ", "# "],
+                        );
+                        let removed = rest.len() - stripped.len();
+                        (format!("## {stripped}"), 3 - removed as isize)
+                    }
+                }
+                "list" => {
+                    if let Some(stripped) = rest.strip_prefix("- ")
+                        && !stripped.starts_with('[')
+                    {
+                        (stripped.to_string(), -2)
+                    } else if let Some(stripped) = rest
+                        .strip_prefix("* ")
+                        .or_else(|| rest.strip_prefix("+ "))
+                    {
+                        (format!("- {stripped}"), 0)
+                    } else {
+                        let stripped = strip_line_prefixes(
+                            rest,
+                            &["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ ", "> "],
+                        );
+                        let removed = rest.len() - stripped.len();
+                        (format!("- {stripped}"), 2 - removed as isize)
+                    }
+                }
+                "task" => {
+                    if let Some(stripped) = rest
+                        .strip_prefix("- [ ] ")
+                        .or_else(|| rest.strip_prefix("- [x] "))
+                        .or_else(|| rest.strip_prefix("- [X] "))
+                    {
+                        (stripped.to_string(), -6)
+                    } else {
+                        let stripped = strip_line_prefixes(rest, &["- ", "* ", "+ ", "> "]);
+                        let removed = rest.len() - stripped.len();
+                        (format!("- [ ] {stripped}"), 6 - removed as isize)
+                    }
+                }
+                _ => {
+                    if let Some(stripped) = rest.strip_prefix("> ") {
+                        (stripped.to_string(), -2)
+                    } else {
+                        let stripped = strip_line_prefixes(
+                            rest,
+                            &["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "],
+                        );
+                        let removed = rest.len() - stripped.len();
+                        (format!("> {stripped}"), 2 - removed as isize)
+                    }
+                }
+            };
+            let new_line = format!("{indent}{new_rest}");
+            let line_max = line_start + new_line.len();
+            let mut out = String::with_capacity(len + 8);
+            out.push_str(&text[..line_start]);
+            out.push_str(&new_line);
+            out.push_str(&text[line_end..]);
+            let shift = |pos: usize| -> usize {
+                if pos >= line_start {
+                    (pos as isize + delta).clamp(line_start as isize, line_max as isize) as usize
+                } else {
+                    pos
+                }
+            };
+            let new_start = shift(start);
+            let new_end = shift(end).max(new_start);
+            (out, new_start..new_end)
+        }
+        "bold" | "italic" | "code" | "link" => {
+            let (open, close, placeholder) = match kind {
+                "bold" => ("**", "**", "bold"),
+                "italic" => ("*", "*", "italic"),
+                "code" => ("`", "`", "code"),
+                _ => ("[", "](url)", "text"),
+            };
+            let mut out = String::with_capacity(len + 16);
+            out.push_str(&text[..start]);
+            let new_selection;
+            if start == end {
+                let insert = format!("{open}{placeholder}{close}");
+                out.push_str(&insert);
+                let placeholder_start = start + open.len();
+                new_selection = placeholder_start..placeholder_start + placeholder.len();
+            } else {
+                let wrapped = selected.len() >= open.len() + close.len()
+                    && selected.starts_with(open)
+                    && selected.ends_with(close);
+                if wrapped && kind != "link" {
+                    let inner = &selected[open.len()..selected.len() - close.len()];
+                    out.push_str(inner);
+                    new_selection = start..start + inner.len();
+                } else {
+                    out.push_str(open);
+                    out.push_str(selected);
+                    out.push_str(close);
+                    new_selection =
+                        (start + open.len())..(start + open.len() + selected.len());
+                }
+            }
+            out.push_str(&text[end..]);
+            (out, new_selection)
+        }
+        _ => (text.to_string(), selection),
+    }
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_prime = (month + 9) % 12;
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+fn parse_iso_ms(raw: &str) -> Option<u64> {
+    let raw = raw.trim();
+    if raw.len() < 19 {
+        return None;
+    }
+    let year: i64 = raw.get(0..4)?.parse().ok()?;
+    let month: i64 = raw.get(5..7)?.parse().ok()?;
+    let day: i64 = raw.get(8..10)?.parse().ok()?;
+    let hour: i64 = raw.get(11..13)?.parse().ok()?;
+    let minute: i64 = raw.get(14..16)?.parse().ok()?;
+    let second: i64 = raw.get(17..19)?.parse().ok()?;
+    let millis: u64 = if raw.as_bytes().get(19) == Some(&b'.') {
+        let digits: String = raw[20..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        let mut ms: String = digits.chars().take(3).collect();
+        while ms.len() < 3 {
+            ms.push('0');
+        }
+        ms.parse().unwrap_or(0)
+    } else {
+        0
+    };
+    let days = days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    if secs < 0 {
+        return None;
+    }
+    Some(secs as u64 * 1000 + millis)
+}
+
+fn relative_time_label(i18n: &I18n, updated_at: &str, now_ms: u64) -> String {
+    let Some(updated_ms) = parse_iso_ms(updated_at) else {
+        return i18n.t("time.just_now");
+    };
+    let secs = now_ms.saturating_sub(updated_ms) / 1000;
+    if secs < 60 {
+        i18n.t("time.just_now")
+    } else if secs < 3_600 {
+        let n = (secs / 60).to_string();
+        i18n.tf("time.minutes_ago", &[("n", &n)])
+    } else if secs < 86_400 {
+        let n = (secs / 3_600).to_string();
+        i18n.tf("time.hours_ago", &[("n", &n)])
+    } else if secs < 172_800 {
+        i18n.t("time.yesterday")
+    } else {
+        let n = (secs / 86_400).to_string();
+        i18n.tf("time.days_ago", &[("n", &n)])
+    }
+}
+
+fn resolve_local_image(url: &str, data_dir: &std::path::Path) -> Option<PathBuf> {
+    let url = url.trim().trim_matches(|c| c == '<' || c == '>');
+    if url.is_empty()
+        || url.starts_with("http://")
+        || url.starts_with("https://")
+        || url.starts_with("data:")
+    {
+        return None;
+    }
+    let path = PathBuf::from(url);
+    let resolved = if path.is_absolute() {
+        path
+    } else {
+        data_dir.join(path)
+    };
+    resolved.is_file().then_some(resolved)
+}
+
+fn first_image_path(body: &str, data_dir: &std::path::Path) -> Option<PathBuf> {
+    let mut rest = body;
+    while let Some(pos) = rest.find("![") {
+        let after = &rest[pos + 2..];
+        let Some(close_bracket) = after.find(']') else {
+            break;
+        };
+        let after_bracket = &after[close_bracket + 1..];
+        if let Some(stripped) = after_bracket.strip_prefix('(') {
+            let Some(close_paren) = stripped.find(')') else {
+                rest = &after_bracket[1..];
+                continue;
+            };
+            let raw = stripped[..close_paren].trim();
+            let url = raw.split_whitespace().next().unwrap_or(raw);
+            if let Some(path) = resolve_local_image(url, data_dir) {
+                return Some(path);
+            }
+            rest = &stripped[close_paren + 1..];
+            continue;
+        }
+        rest = &after[close_bracket..];
+    }
+    if let Some(pos) = body.find("<img") {
+        let after = &body[pos..];
+        if let Some(src_pos) = after.find("src=") {
+            let value = &after[src_pos + 4..];
+            let quote = value.chars().next()?;
+            if quote == '"' || quote == '\'' {
+                let inner = &value[1..];
+                if let Some(end) = inner.find(quote)
+                    && let Some(path) = resolve_local_image(&inner[..end], data_dir)
+                {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn count_markdown_images(body: &str) -> usize {
+    body.matches("![").count()
+}
+
+fn count_markdown_tasks(body: &str) -> usize {
+    body.lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            line.starts_with("- [ ] ") || line.starts_with("- [x] ") || line.starts_with("- [X] ")
+        })
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4975,5 +6220,107 @@ mod tests {
         assert_eq!(layout_mode_for_width(380.0), "stacked");
         assert_eq!(layout_mode_for_width(WIDE_LAYOUT_MIN_WIDTH), "wide");
         assert_eq!(layout_mode_for_width(900.0), "wide");
+    }
+
+    #[test]
+    fn action_bar_capacity_and_pinned_defaults() {
+        assert_eq!(action_capacity(360.0), 2);
+        assert_eq!(action_capacity(640.0), 2);
+        assert_eq!(action_capacity(641.0), 3);
+        assert_eq!(action_capacity(1440.0), 3);
+
+        let defaults = normalize_pinned_actions(None);
+        assert_eq!(defaults["header"], vec!["pin", "settings", "minimize"]);
+        assert_eq!(defaults["main"], vec!["new-note", "new-todo", "quick", "search"]);
+        assert_eq!(defaults["editor"], vec!["edit", "preview", "delete"]);
+        assert_eq!(defaults["editorFormat"], vec!["bold", "list", "image"]);
+        assert_eq!(defaults["todo"], vec!["copy", "delete"]);
+        assert_eq!(defaults["settings"], vec!["appearance", "shortcut", "data"]);
+
+        let custom = normalize_pinned_actions(Some(
+            r#"{"header":["quick","bogus","quick"],"main":[]}"#,
+        ));
+        assert_eq!(custom["header"], vec!["quick"]);
+        assert!(custom["main"].is_empty());
+        assert_eq!(custom["settings"], defaults["settings"]);
+        assert_eq!(normalize_pinned_actions(Some("not json")), defaults);
+    }
+
+    #[test]
+    fn markdown_format_wraps_and_toggles() {
+        let (out, sel) = markdown_format("bold", "hello", 0..0);
+        assert_eq!(out, "**bold**hello");
+        assert_eq!(sel, 2..6);
+        let (out, sel) = markdown_format("bold", "hello", 0..5);
+        assert_eq!(out, "**hello**");
+        assert_eq!(sel, 2..7);
+        let (out, sel) = markdown_format("bold", "**hello**", 0..9);
+        assert_eq!(out, "hello");
+        assert_eq!(sel, 0..5);
+
+        let (out, _) = markdown_format("italic", "hi", 0..2);
+        assert_eq!(out, "*hi*");
+        let (out, _) = markdown_format("code", "x", 0..1);
+        assert_eq!(out, "`x`");
+        let (out, sel) = markdown_format("link", "docs", 0..4);
+        assert_eq!(out, "[docs](url)");
+        assert_eq!(sel, 1..5);
+
+        let (out, _) = markdown_format("heading", "title", 2..2);
+        assert_eq!(out, "## title");
+        let (out, _) = markdown_format("heading", "## title", 4..4);
+        assert_eq!(out, "title");
+        let (out, _) = markdown_format("list", "item", 0..0);
+        assert_eq!(out, "- item");
+        let (out, _) = markdown_format("list", "- item", 3..3);
+        assert_eq!(out, "item");
+        let (out, _) = markdown_format("task", "- item", 0..0);
+        assert_eq!(out, "- [ ] item");
+        let (out, _) = markdown_format("task", "- [ ] item", 0..0);
+        assert_eq!(out, "item");
+        let (out, _) = markdown_format("quote", "note", 0..0);
+        assert_eq!(out, "> note");
+        let (out, _) = markdown_format("quote", "> note", 0..0);
+        assert_eq!(out, "note");
+    }
+
+    #[test]
+    fn relative_time_and_note_query_helpers() {
+        let i18n = I18n::new(Locale::ZhCn);
+        let base = parse_iso_ms("2026-12-18T00:00:00Z").expect("iso timestamp");
+        assert_eq!(parse_iso_ms("2026-12-18T00:00:00.250Z"), Some(base + 250));
+        assert_eq!(relative_time_label(&i18n, "2026-12-18T00:00:00Z", base + 20_000), "刚刚");
+        assert_eq!(
+            relative_time_label(&i18n, "2026-12-18T00:00:00Z", base + 5 * 60_000),
+            "5 分钟前"
+        );
+        assert_eq!(
+            relative_time_label(&i18n, "2026-12-18T00:00:00Z", base + 2 * 3_600_000),
+            "2 小时前"
+        );
+        assert_eq!(
+            relative_time_label(&i18n, "2026-12-18T00:00:00Z", base + 30 * 3_600_000),
+            "昨天"
+        );
+        assert_eq!(
+            relative_time_label(&i18n, "2026-12-18T00:00:00Z", base + 3 * 86_400_000),
+            "3 天前"
+        );
+        assert_eq!(relative_time_label(&i18n, "bogus", base), "刚刚");
+
+        let note = Note {
+            id: 1,
+            title: "SQLite FTS".to_string(),
+            body: "![shot](images/a.png)\n- [ ] task one\n- [x] done".to_string(),
+            pinned: false,
+            updated_at: String::new(),
+        };
+        assert!(note_matches_query(&note, "sqlite"));
+        assert!(note_matches_query(&note, "task one"));
+        assert!(note_matches_query(&note, "  "));
+        assert!(!note_matches_query(&note, "missing"));
+        assert_eq!(count_markdown_images(&note.body), 1);
+        assert_eq!(count_markdown_tasks(&note.body), 2);
+        assert_eq!(first_image_path(&note.body, std::path::Path::new("/nonexistent")), None);
     }
 }

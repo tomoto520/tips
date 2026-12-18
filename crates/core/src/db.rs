@@ -127,6 +127,7 @@ pub struct Note {
     pub title: String,
     pub body: String,
     pub pinned: bool,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -363,13 +364,14 @@ impl Database {
     pub fn get_note(&self, id: i64) -> Result<Option<Note>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, title, body, pinned FROM notes WHERE id = ?1")?;
+            .prepare("SELECT id, title, body, pinned, updated_at FROM notes WHERE id = ?1")?;
         let mut rows = stmt.query_map(params![id], |row| {
             Ok(Note {
                 id: row.get(0)?,
                 title: row.get(1)?,
                 body: row.get(2)?,
                 pinned: row.get::<_, i64>(3)? != 0,
+                updated_at: row.get(4)?,
             })
         })?;
         match rows.next() {
@@ -533,7 +535,7 @@ impl Database {
 
     pub fn list_notes(&self) -> Result<Vec<Note>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, body, pinned FROM notes
+            "SELECT id, title, body, pinned, updated_at FROM notes
              ORDER BY pinned DESC, updated_at DESC, id DESC",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -542,6 +544,7 @@ impl Database {
                 title: row.get(1)?,
                 body: row.get(2)?,
                 pinned: row.get::<_, i64>(3)? != 0,
+                updated_at: row.get(4)?,
             })
         })?;
         let mut notes = Vec::new();
@@ -554,7 +557,7 @@ impl Database {
     /// Full-text search over `notes_fts` using FTS5 MATCH.
     pub fn search_notes(&self, query: &str) -> Result<Vec<Note>> {
         let mut stmt = self.conn.prepare(
-            "SELECT n.id, n.title, n.body, n.pinned
+            "SELECT n.id, n.title, n.body, n.pinned, n.updated_at
              FROM notes_fts f
              JOIN notes n ON n.id = f.rowid
              WHERE notes_fts MATCH ?1
@@ -566,6 +569,7 @@ impl Database {
                 title: row.get(1)?,
                 body: row.get(2)?,
                 pinned: row.get::<_, i64>(3)? != 0,
+                updated_at: row.get(4)?,
             })
         })?;
         let mut notes = Vec::new();

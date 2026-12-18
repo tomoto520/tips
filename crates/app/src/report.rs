@@ -1,5 +1,6 @@
 //! Machine-readable M0 verification report written by the running app.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -119,6 +120,14 @@ pub struct UiReport {
     pub window_resizable: bool,
     pub min_window_width: f64,
     pub min_window_height: f64,
+    pub action_bar_capacity: u32,
+    pub pinned_actions: BTreeMap<String, Vec<String>>,
+    pub action_menu_open: Option<String>,
+    pub format_actions: u32,
+    pub last_format_action: Option<String>,
+    pub minimize_events: u32,
+    pub note_search_query: String,
+    pub visible_note_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]

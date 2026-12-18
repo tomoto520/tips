@@ -177,11 +177,11 @@ sleep 2.2
 shot "01-startup"
 
 # --- Notes: new + type + autosave -----------------------------------------
-click_rel 328 150   # New
+click_rel 257 125   # New note (main action bar)
 sleep 0.5
 xdotool type --delay 25 "MVP Test Note"
 sleep 0.3
-click_rel 190 500   # editor
+click_rel 190 580   # editor body
 sleep 0.3
 xdotool type --delay 15 "Hello **world** from MVP"
 sleep 1.3
@@ -194,24 +194,24 @@ else
 fi
 
 # --- Notes: list selection + edit existing note ---------------------------
-click_rel 190 344   # third card (Welcome to Tips)
+click_rel 190 250   # first card (pinned SQLite FTS5 check)
 sleep 0.5
-click_rel 190 500   # editor
+click_rel 190 580   # editor body
 sleep 0.25
 xdotool type --delay 15 " edited"
 sleep 1.3
-WELCOME_BODY="$(q "SELECT body FROM notes WHERE id=1")"
+WELCOME_BODY="$(q "SELECT body FROM notes WHERE id=2")"
 if [[ "$WELCOME_BODY" == *"edited"* ]]; then
-  record "notes: select from list + edit existing" PASS "note id=1 updated from list selection"
+  record "notes: select from list + edit existing" PASS "note id=2 updated from list selection"
 else
-  record "notes: select from list + edit existing" FAIL "id1 body='$WELCOME_BODY'"
+  record "notes: select from list + edit existing" FAIL "id2 body='$WELCOME_BODY'"
 fi
 
-# After saving, the edited note moves up; select the MVP note again (third card)
+# The pinned note stays first; select the MVP note again (second card)
 # and confirm routing by typing.
-click_rel 190 344   # third card (MVP Test Note)
+click_rel 190 360   # second card (MVP Test Note)
 sleep 0.5
-click_rel 190 500   # editor
+click_rel 190 580   # editor body
 sleep 0.25
 xdotool type --delay 15 " +list"
 sleep 1.3
@@ -223,7 +223,7 @@ else
 fi
 
 # --- Markdown preview ------------------------------------------------------
-click_rel 105 448   # Preview
+click_rel 85 472    # Preview
 sleep 0.7
 shot "02-markdown-preview"
 if kill -0 "$APP_PID" 2>/dev/null; then
@@ -233,18 +233,20 @@ else
 fi
 
 # --- Image insert dialog ---------------------------------------------------
-click_rel 55 448    # Edit
+click_rel 50 472    # Edit
 sleep 0.3
-click_rel 174 448   # Insert image (rfd system picker -> fallback dialog in headless env)
+click_rel 121 472   # editor action bar "..."
+sleep 0.4
+click_rel 160 338   # Insert image row (zh)
 sleep 1.0
 shot "03-image-dialog"
 xdotool type --delay 10 "$TEST_IMG"
 sleep 0.2
-click_rel 180 378   # alt input
+click_rel 190 393   # alt input
 sleep 0.2
 xdotool type --delay 15 "demo alt"
 sleep 0.2
-click_rel 320 417   # Insert
+click_rel 316 428   # Insert
 sleep 1.2
 IMG_ROW="$(q "SELECT count(*) FROM notes WHERE id=3 AND body LIKE '%![demo alt](images/%'")"
 IMG_COPY="$(ls "$OUT/data/images" 2>/dev/null | wc -l | tr -d ' ')"
@@ -277,16 +279,16 @@ match = re.search(r'!\[[^\]]*\]\((images/[^)]+)\)', body)
 print(match.group(1) if match else "")
 PY
 )"
-click_rel 105 448   # Preview again to render the image
+click_rel 85 472    # Preview again to render the image
 sleep 0.7
 shot "04-preview-with-image"
-click_rel 55 448    # back to Edit
+click_rel 50 472    # back to Edit
 sleep 0.3
 
 # --- Todos -----------------------------------------------------------------
-click_rel 190 96    # Todos tab
+click_rel 189 90    # Todos tab
 sleep 0.5
-click_rel 160 166   # todo input
+click_rel 160 184   # todo input
 sleep 0.2
 xdotool type --delay 15 "Buy milk"
 xdotool key Return
@@ -301,7 +303,7 @@ else
   record "todos: create two items" FAIL "todo count=$TODO_COUNT"
 fi
 
-click_rel 50 222    # checkbox of first row (Write report)
+click_rel 50 230    # checkbox of first row (Write report)
 sleep 0.6
 TODO_DONE="$(q "SELECT completed FROM todos WHERE id=2")"
 if [[ "$TODO_DONE" == "1" ]]; then
@@ -311,7 +313,7 @@ else
 fi
 shot "05-todos"
 
-click_rel 322 222   # delete first row (Buy milk)
+click_rel 286 230   # delete first row (Buy milk)
 sleep 0.6
 TODO_REMAIN="$(q "SELECT id || ':' || completed FROM todos")"
 if [[ "$TODO_REMAIN" == "2:1" ]]; then
@@ -321,10 +323,10 @@ else
 fi
 
 # --- Settings: language, theme, hotkey ------------------------------------
-click_rel 285 96    # Settings tab
+click_rel 292 90    # Settings tab
 sleep 0.5
 shot "06-settings"
-click_rel 300 182   # English
+click_rel 300 218   # English
 sleep 0.6
 LANG_SETTING="$(q "SELECT value FROM settings WHERE key='language'")"
 REPORT_LOCALE="$(jget "$REPORT" i18n.locale 2>/dev/null || echo '?')"
@@ -335,7 +337,7 @@ else
 fi
 shot "07-settings-en"
 
-click_rel 236 224   # Dark theme (middle of three: Light / Dark / System)
+click_rel 240 258   # Dark theme (middle of three: Light / Dark / System)
 sleep 0.7
 THEME_SETTING="$(q "SELECT value FROM settings WHERE key='theme'")"
 REPORT_THEME="$(jget "$REPORT" theme 2>/dev/null || echo '?')"
@@ -346,10 +348,12 @@ else
 fi
 shot "08-settings-dark"
 
-# Settings grew (font family + window toggles): scroll to the hotkey card first.
-xdotool mousemove "$((WX + 190))" "$((WY + 560))" click --repeat 5 --delay 70 5 >/dev/null 2>&1 || true
-sleep 0.5
-click_rel 160 483   # hotkey input (English/dark layout)
+# Scroll to the global shortcut card via the settings action menu.
+click_rel 329 143   # settings action bar "..."
+sleep 0.4
+click_rel 170 327   # Shortcuts action (English menu row)
+sleep 0.7
+click_rel 160 397   # hotkey input (scrolled to bottom)
 sleep 0.2
 xdotool key ctrl+a
 xdotool type --delay 15 "Ctrl+Alt+K"
@@ -378,9 +382,11 @@ xdotool key Escape >/dev/null 2>&1 || true # close quick capture opened by the g
 sleep 0.4
 
 # --- Notes: delete selected note -------------------------------------------
-click_rel 85 96     # Notes tab (English labels)
+click_rel 86 90     # Notes tab (English labels)
 sleep 0.5
-click_rel 329 408   # Delete
+click_rel 121 472   # editor action bar "..."
+sleep 0.4
+click_rel 160 429   # Delete note row (English)
 sleep 0.7
 NOTE_REMAIN="$(q "SELECT count(*) FROM notes WHERE id=3")"
 NOTES_TOTAL="$(q "SELECT count(*) FROM notes")"
@@ -443,7 +449,7 @@ print(json.dumps({"theme": d["theme"], "locale": d["i18n"]["locale"], "hotkey": 
 PY
   RESTART_OK="$(head -1 "$OUT/restart-check.txt")"
   TODOS_RESTORED="$(q "SELECT id || ':' || completed FROM todos")"
-  WELCOME_RESTORED="$(q "SELECT count(*) FROM notes WHERE id=1 AND body LIKE '%edited%'")"
+  WELCOME_RESTORED="$(q "SELECT count(*) FROM notes WHERE id=2 AND body LIKE '%edited%'")"
   if [[ "$RESTART_OK" == "true" && "$TODOS_RESTORED" == "2:1" && "$WELCOME_RESTORED" == "1" ]]; then
     record "startup recovery (notes/todos/settings/theme/hotkey)" PASS "theme=dark locale=en hotkey=Ctrl+Alt+K registered, schema v3 newly_applied=[], todo 2:1 restored"
   else
@@ -787,13 +793,16 @@ setsid "$BIN" \
 APP_PID=$!
 if wait_ready "$REPORT_UI_RESTORE"; then
   sleep 1.2
-  click_rel 285 96   # Settings tab
+  click_rel 292 90   # Settings tab
   sleep 0.6
-  xdotool mousemove "$((WX + 190))" "$((WY + 560))" click --repeat 10 --delay 80 5 >/dev/null 2>&1 || true
-  sleep 0.6
+  click_rel 329 143  # settings action bar "..."
+  sleep 0.4
+  click_rel 170 469  # Data & backup action (English menu row)
+  sleep 0.7
   shot "13-settings-data"
-  click_rel 126 554  # Restore latest backup -> confirmation dialog
+  click_rel 124 566  # Restore latest backup -> confirmation dialog
   sleep 0.5
+  shot "13b-restore-confirm"
   click_rel 304 380  # Confirm restore in dialog
   sleep 1.2
   UI_RESTORE_OK="$(python3 - "$REPORT_UI_RESTORE" "$OUT/data/tips.db" <<'PY'
@@ -870,9 +879,13 @@ PY
     record "default startup: no debug terminal" FAIL "$UI_DEFAULT_OK"
   fi
 
-  click_rel 292 95    # Settings tab (zh labels)
+  click_rel 292 90    # Settings tab (zh labels)
   sleep 0.5
-  click_rel 56 531    # Show debug terminal checkbox (new appearance/preferences layout)
+  click_rel 329 143   # settings action bar "..."
+  sleep 0.4
+  click_rel 170 346   # Window & terminal action (scrolls to preferences card)
+  sleep 0.8
+  click_rel 120 211   # "Show debug terminal" label
   sleep 0.7
   UI_TERM_ON="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
 import json, sqlite3, sys
@@ -887,13 +900,8 @@ PY
   else
     record "settings debug terminal toggle on" FAIL "$UI_TERM_ON"
   fi
-  # The terminal panel shrinks the settings viewport: scroll to the checkbox again.
-  xdotool mousemove "$((WX + 190))" "$((WY + 300))" click --repeat 3 --delay 70 5 >/dev/null 2>&1 || true
-  sleep 0.5
-  click_rel 56 295    # Hide debug terminal again
+  click_rel 120 211   # Hide debug terminal again (row stays at the top)
   sleep 0.6
-  xdotool mousemove "$((WX + 190))" "$((WY + 300))" click --repeat 8 --delay 35 4 >/dev/null 2>&1 || true
-  sleep 0.5
   UI_TERM_OFF="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
 import json, sqlite3, sys
 d = json.load(open(sys.argv[1])); ui = d["ui"]
@@ -908,7 +916,11 @@ PY
     record "settings debug terminal toggle off" FAIL "$UI_TERM_OFF"
   fi
 
-  click_rel 182 286   # Font size: 大 16 (Large 16)
+  click_rel 329 143   # settings action bar "..."
+  sleep 0.4
+  click_rel 170 246   # Appearance & theme action (scrolls back to the top card)
+  sleep 0.8
+  click_rel 180 324   # Font size: 大 16
   sleep 0.8
   UI_FONT_OK="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
 import json, sqlite3, sys
@@ -927,12 +939,12 @@ PY
   fi
 
   # Drag opacity slider thumb from 100% to 70% (font=16 layout coordinates).
-  xdotool mousemove "$((WX + 288))" "$((WY + 474))" >/dev/null 2>&1 || true
+  xdotool mousemove "$((WX + 276))" "$((WY + 521))" >/dev/null 2>&1 || true
   sleep 0.2
   xdotool mousedown 1 >/dev/null 2>&1 || true
   sleep 0.2
-  for step in 270 250 230 210 190 170 150 130 110 90; do
-    xdotool mousemove "$((WX + step))" "$((WY + 474))" >/dev/null 2>&1 || true
+  for step in 260 240 220 200 180 160 140 120 100 88; do
+    xdotool mousemove "$((WX + step))" "$((WY + 521))" >/dev/null 2>&1 || true
     sleep 0.06
   done
   xdotool mouseup 1 >/dev/null 2>&1 || true
@@ -953,7 +965,7 @@ PY
     record "opacity setting" FAIL "$UI_OPACITY_OK"
   fi
 
-  click_rel 88 95     # Notes tab
+  click_rel 86 90     # Notes tab
   sleep 0.5
   MAIN_UI="$(jget "$UI_REPORT" window.raw_handle | sed 's/^x11://')"
   read -r BX BY <<< "$(xwin_xy "$MAIN_UI")"

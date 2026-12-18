@@ -129,6 +129,10 @@ pub fn show_and_focus(window: &Window, pinned: bool) -> Result<()> {
     if pinned {
         set_above(&conn, screen_num, xid, true).context("re-applying _NET_WM_STATE_ABOVE")?;
     }
+    // Restore the window if it was minimized before raising and activating it.
+    conn.map_window(xid)?
+        .check()
+        .context("mapping X11 window")?;
     let aux = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
     conn.configure_window(xid, &aux)?
         .check()

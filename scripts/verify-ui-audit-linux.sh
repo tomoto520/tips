@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Focused UI interaction audit harness (Linux X11 + xfwm4).
 #
-# Covers the interaction defects fixed in the UI self-audit:
-#   1. 360px English settings: wrapped font buttons remain clickable; checkbox
-#      labels are clickable and checked checkboxes render their check icon.
+# Covers the interaction defects fixed in the UI self-audit and the v2
+# pinnable action bars:
+#   1. 360px English settings: font buttons remain clickable; checkbox labels
+#      are clickable and checked checkboxes render their check icon.
 #   2. Todos: title click toggles completion; Add keeps input focus; checked
 #      state renders the icon.
 #   3. 360px image dialog: fits the content area, Escape / backdrop dismiss it
@@ -12,12 +13,18 @@
 #   5. Restore sync: restoring a backup refreshes theme/locale/font/opacity/
 #      debug-terminal/schedule in the live UI and report.
 #   6. Window close: pending autosave is flushed before exit.
-#   7. Keyboard focus: Tab reaches tabs and note cards; Enter/Space activates them.
+#   7. Keyboard focus: Tab reaches action bars, tabs and note cards; Enter
+#      activates them.
+#   8. v2 action bars: single header pin with pinned/unpinned states, pin
+#      state/type descriptions, overflow menu open/close (Esc + backdrop),
+#      pin-to-bar toggle with persistence, live capacity (380=2, 700=3),
+#      format/bold markdown insert, todo copy/delete, settings action scroll,
+#      header minimize + IPC wake.
 #
 # Screenshots/logs/reports go to --out (default mvp-output/ui-audit).
 #
 # Requirements: X display (1364x1024, WM=xfwm4), xdotool, wmctrl, scrot,
-# python3 (sqlite3 module).
+# python3 (sqlite3 module), xclip.
 #
 # Usage:
 #   scripts/verify-ui-audit-linux.sh [--out DIR] [--no-build]
@@ -208,37 +215,40 @@ else
   record "build" PASS "--no-build (using existing $BIN)"
 fi
 
-# --- Session 1: 360 English settings, labels, wrapped font row -------------
+# --- Session 1: 360 English settings, labels, font buttons ----------------
 if start_app "s1-settings-360-en" 360 680; then
-  click_rel 292 95
+  click_rel 275 90 # Settings tab
   sleep 0.4
-  click_rel 300 182
+  click_rel 280 218 # English
   sleep 0.5
   check_eq "s1 locale switches to English" "$(jget "$REPORT" i18n.locale)" "en"
   shot "01-settings-360-en"
-  click_rel 150 564 # "Show debug terminal" label (not just the indicator)
+  click_rel 120 602 # "Show debug terminal" label (not just the indicator)
   sleep 0.5
   check_eq "s1 checkbox label click toggles debug terminal" \
     "$(jget "$REPORT" ui.debug_terminal_enabled)" "true"
   shot "02-settings-checkbox-checked"
-  wheel_down 180 300 2
-  sleep 0.4
-  click_rel 56 413
-  sleep 0.4
-  check_eq "s1 checkbox toggles debug terminal off again" \
+  # The opened terminal panel shrinks the settings viewport; close it via the
+  # terminal's own "close" command (also covered by checkbox-off in verify-mvp).
+  click_rel 180 648
+  sleep 0.2
+  type_text "close"
+  press_key Return
+  sleep 0.7
+  check_eq "s1 terminal close command disables debug terminal" \
     "$(jget "$REPORT" ui.debug_terminal_enabled)" "false"
-  wheel_up 180 300 6
+  wheel_up 180 300 8
   sleep 0.4
-  click_rel 283 224 # Theme: System (third button)
+  click_rel 276 258 # Theme: System (third button)
   sleep 0.5
   check_eq "s1 theme System persists selection" "$(jget "$REPORT" theme)" "system"
   check_eq "s1 theme System resolves for current appearance" \
     "$(jget "$REPORT" ui.resolved_theme)" "light"
-  click_rel 162 224 # Theme: Light
+  click_rel 166 258 # Theme: Light
   sleep 0.4
-  click_rel 75 324 # "XL 18" wrapped onto the second font-button row
+  click_rel 67 371 # Font: XL 18 (wrapped onto the second row in English at 360)
   sleep 0.5
-  check_eq "s1 wrapped XL font button is clickable at 360" \
+  check_eq "s1 wrapped XL 18 font button is clickable at 360" \
     "$(jget "$REPORT" ui.font_size)" "18"
   shot "03-settings-360-en-font18"
 else
@@ -249,30 +259,32 @@ fi
 if start_app "s2-notes-360" 360 680; then
   check_eq "s2 fresh data seeds two notes" \
     "$(db_get "$DATA/tips.db" 'select count(*) from notes')" "2"
-  click_rel 190 95 # Todos tab
+  click_rel 179 90 # Todos tab
   sleep 0.4
-  click_rel 160 166
+  click_rel 150 176
   sleep 0.2
   type_text "Buy milk"
   press_key Return
   sleep 0.3
   type_text "Write report"
-  click_rel 318 166 # Add button
+  click_rel 309 176 # Add button
   sleep 0.4
   type_text "Call mom"
   press_key Return
   sleep 0.6
   check_eq "s2 todo add keeps focus and Enter adds" \
     "$(db_get "$DATA/tips.db" 'select count(*) from todos')" "3"
-  click_rel 160 217 # click the first todo title (Call mom)
+  click_rel 150 230 # click the first todo title (Call mom)
   sleep 0.5
   check_eq "s2 todo title click toggles completion" \
     "$(db_get "$DATA/tips.db" "select completed from todos where title='Call mom'")" "1"
   shot "04-todos-completed-360"
 
-  click_rel 84 95 # Notes tab
+  click_rel 83 90 # Notes tab
   sleep 0.5
-  click_rel 175 449 # Insert image toolbar button
+  click_rel 121 472 # Editor action bar "..." (image lives in overflow)
+  sleep 0.4
+  click_rel 150 338 # Insert image row
   sleep 0.8
   shot "05-image-dialog-360"
   press_key Escape
@@ -283,9 +295,11 @@ if start_app "s2-notes-360" 360 680; then
   check_eq "s2 Escape closes dialog and restores editor focus" \
     "$(db_get "$DATA/tips.db" "select count(*) from notes where body like '%ESCFOCUS%'")" "1"
 
-  click_rel 175 449
+  click_rel 121 472
+  sleep 0.4
+  click_rel 150 338
   sleep 0.7
-  click_rel 60 120 # click backdrop outside the dialog card
+  click_rel 30 120 # click backdrop outside the dialog card
   sleep 0.4
   shot "07-image-after-backdrop-360"
   type_text "BACKDROP"
@@ -293,10 +307,12 @@ if start_app "s2-notes-360" 360 680; then
   check_eq "s2 backdrop click closes dialog and restores editor focus" \
     "$(db_get "$DATA/tips.db" "select count(*) from notes where body like '%BACKDROP%'")" "1"
 
-  click_rel 300 408 # Delete
-  sleep 0.5
-  click_rel 300 408
-  sleep 0.5
+  for _ in 1 2; do
+    click_rel 121 472 # Editor action bar "..."
+    sleep 0.4
+    click_rel 150 398 # Delete note row
+    sleep 0.6
+  done
   check_eq "s2 deleting all notes reaches empty state" \
     "$(db_get "$DATA/tips.db" 'select count(*) from notes')" "0"
   shot "08-notes-empty-360"
@@ -327,12 +343,14 @@ for key, value in [
 con.commit()
 PY
   "$BIN" --data-dir "$DATA" --backup "$DATA/backups/z-uiaudit" >/dev/null 2>&1 || true
-  click_rel 292 95
+  click_rel 292 90 # Settings tab
   sleep 0.4
-  wheel_down 190 560 10
-  sleep 0.5
+  click_rel 329 143 # Settings action bar "..."
+  sleep 0.4
+  click_rel 170 396 # Data & backup action (scrolls data card into view)
+  sleep 0.7
   shot "09-restore-before"
-  click_rel 126 554 # Restore latest backup
+  click_rel 118 567 # Restore latest backup
   sleep 0.5
   shot "09b-restore-confirm"
   click_rel 304 380 # Confirm in dialog
@@ -354,18 +372,20 @@ PY
   else
     record "s3 restore counter updated" FAIL "restore_runs=$(jget "$REPORT" backup.restore_runs)"
   fi
-  shot "10-restore-synced-360"
+  shot "10-restore-synced-380"
 else
   record "s3 launch" FAIL "app failed to start"
 fi
 
 # --- Session 3b: restore error state stays in confirmation dialog ----------
 if start_app "s3b-restore-error" 380 680; then
-  click_rel 292 95
+  click_rel 292 90
   sleep 0.4
-  wheel_down 190 560 10
-  sleep 0.5
-  click_rel 126 554
+  click_rel 329 143
+  sleep 0.4
+  click_rel 170 396
+  sleep 0.7
+  click_rel 118 567
   sleep 0.5
   click_rel 304 380
   sleep 0.8
@@ -383,7 +403,9 @@ fi
 # --- Session 3c: quick capture note/todo/draft + pin toggle ----------------
 if start_app "s3c-quick" 360 680; then
   before_notes="$(db_get "$DATA/tips.db" 'select count(*) from notes')"
-  click_rel 209 42 # header Quick button
+  click_rel 270 44 # Header action bar "..."
+  sleep 0.4
+  click_rel 160 334 # Quick capture row
   sleep 0.4
   check_eq "s3c quick capture opens" "$(jget "$REPORT" ui.quick_capture_open)" "true"
   shot "10c-quick-capture-note"
@@ -398,9 +420,11 @@ if start_app "s3c-quick" 360 680; then
   check_eq "s3c note count increased" \
     "$(db_get "$DATA/tips.db" 'select count(*) from notes')" "$((before_notes + 1))"
 
-  click_rel 209 42
+  click_rel 270 44
   sleep 0.4
-  click_rel 278 210 # Todo tab inside quick capture
+  click_rel 160 334
+  sleep 0.4
+  click_rel 300 208 # Todo tab inside quick capture
   sleep 0.4
   shot "10d-quick-capture-todo"
   type_text "Quick todo"
@@ -409,21 +433,25 @@ if start_app "s3c-quick" 360 680; then
   check_eq "s3c quick todo saves" \
     "$(db_get "$DATA/tips.db" "select count(*) from todos where title='Quick todo'")" "1"
 
-  click_rel 209 42
+  click_rel 270 44
+  sleep 0.4
+  click_rel 160 334
   sleep 0.4
   type_text "Draft kept"
   press_key Escape
   sleep 0.4
   check_eq "s3c Escape closes quick capture" \
     "$(jget "$REPORT" ui.quick_capture_open)" "false"
-  click_rel 209 42
+  click_rel 270 44
+  sleep 0.4
+  click_rel 160 334
   sleep 0.4
   press_key Return
   sleep 0.8
   check_eq "s3c quick capture keeps draft across close/reopen" \
     "$(db_get "$DATA/tips.db" "select count(*) from notes where title='Draft kept'")" "1"
 
-  click_rel 266 44 # header Pinned toggle
+  click_rel 198 44 # Header pin (single pin, right side)
   sleep 0.6
   check_eq "s3c header pin toggle updates state" "$(jget "$REPORT" ui.pinned)" "false"
   if xprop -id "$WID" _NET_WM_STATE 2>/dev/null | grep -q '_NET_WM_STATE_ABOVE'; then
@@ -431,7 +459,7 @@ if start_app "s3c-quick" 360 680; then
   else
     record "s3c unpin clears X11 _NET_WM_STATE_ABOVE" PASS "cleared"
   fi
-  click_rel 266 44
+  click_rel 198 44
   sleep 0.6
   if xprop -id "$WID" _NET_WM_STATE 2>/dev/null | grep -q '_NET_WM_STATE_ABOVE'; then
     record "s3c re-pin restores X11 _NET_WM_STATE_ABOVE" PASS "above set"
@@ -487,7 +515,7 @@ fi
 
 # --- Session 4: closing window flushes pending autosave --------------------
 if start_app "s4-close-flush" 380 680; then
-  click_rel 190 397 # selected note title input
+  click_rel 190 444 # selected note title input
   sleep 0.2
   type_text "CLOSEFLUSH"
   wmctrl -i -c "$WID" >/dev/null 2>&1 || true
@@ -511,8 +539,8 @@ fi
 
 # --- Session 5: keyboard focus for tabs and note cards ---------------------
 if start_app "s5-keyboard-tabs" 360 680; then
-  # Tab order from a fresh window: Quick, Pin, language, Notes, Todos, ...
-  for _ in 1 2 3 4 5; do
+  # Tab order from a fresh window: Pin, Settings, "...", language, Notes, Todos.
+  for _ in 1 2 3 4 5 6; do
     press_key Tab
     sleep 0.15
   done
@@ -528,8 +556,9 @@ else
 fi
 
 if start_app "s5-keyboard-cards" 360 680; then
-  # Fresh order: Quick, Pin, language, Notes, Todos, Settings, New, card 1, card 2.
-  for _ in 1 2 3 4 5 6 7 8 9; do
+  # Fresh order: Pin, Settings, "...", language, Notes, Todos, Settings tab,
+  # New note, New todo, "...", Search, card 1, card 2.
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
     press_key Tab
     sleep 0.12
   done
@@ -545,6 +574,286 @@ if start_app "s5-keyboard-cards" 360 680; then
   shot "14-keyboard-card-selected"
 else
   record "s5-card launch" FAIL "app failed to start"
+fi
+
+# --- Session 6: v2 pinnable action bars (380) ------------------------------
+if start_app "s6-action-bars" 380 680; then
+  sleep 0.4
+  defaults_ok="$(python3 - "$REPORT" <<'PY'
+import json, sys
+ui = json.load(open(sys.argv[1]))["ui"]
+expected = {
+    "header": ["pin", "settings", "minimize"],
+    "main": ["new-note", "new-todo", "quick", "search"],
+    "editor": ["edit", "preview", "delete"],
+    "editorFormat": ["bold", "list", "image"],
+    "todo": ["copy", "delete"],
+    "settings": ["appearance", "shortcut", "data"],
+}
+print("true" if ui["pinned_actions"] == expected else json.dumps(ui["pinned_actions"]))
+PY
+)"
+  check_eq "s6 default pinned actions cover all six bars" "$defaults_ok" "true"
+  check_eq "s6 action bar capacity at 380" "$(jget "$REPORT" ui.action_bar_capacity)" "2"
+
+  # Search field filters notes and keeps editor in sync.
+  click_rel 190 166
+  sleep 0.2
+  type_text "Welcome"
+  sleep 0.6
+  check_eq "s6 note search records query" "$(jget "$REPORT" ui.note_search_query)" "Welcome"
+  check_eq "s6 note search filters visible notes" "$(jget "$REPORT" ui.visible_note_count)" "1"
+  shot "15-search-filter-380"
+  press_key ctrl+a
+  press_key BackSpace
+  sleep 0.6
+  check_eq "s6 clearing search restores all notes" "$(jget "$REPORT" ui.visible_note_count)" "2"
+  click_rel 190 250 # select first note again
+  sleep 0.4
+
+  # Header: single pin, pinned/unpinned visuals + tooltip evidence.
+  check_eq "s6 header pin starts pinned" "$(jget "$REPORT" ui.pinned)" "true"
+  shot "16-header-pin-pinned-380"
+  click_rel 218 44
+  sleep 0.5
+  check_eq "s6 header pin click toggles state" "$(jget "$REPORT" ui.pinned)" "false"
+  if xprop -id "$WID" _NET_WM_STATE 2>/dev/null | grep -q '_NET_WM_STATE_ABOVE'; then
+    record "s6 header unpin clears X11 above state" FAIL "still above"
+  else
+    record "s6 header unpin clears X11 above state" PASS "cleared"
+  fi
+  shot "17-header-pin-unpinned-380"
+  move_rel 218 44
+  sleep 1.2
+  shot "17b-header-pin-unpinned-hover-380"
+  click_rel 218 44
+  sleep 0.5
+  check_eq "s6 header pin re-pins" "$(jget "$REPORT" ui.pinned)" "true"
+  move_rel 218 44
+  sleep 1.2
+  shot "17c-header-pin-pinned-hover-380"
+
+  # Header overflow menu: open, pin quick, unpin quick, Esc.
+  move_rel 300 600
+  sleep 0.2
+  click_rel 290 44
+  sleep 0.4
+  check_eq "s6 header action menu opens" "$(jget "$REPORT" ui.action_menu_open)" "header"
+  shot "18-header-menu-380"
+  click_rel 300 334 # pin toggle on "Quick capture" row
+  sleep 0.5
+  check_eq "s6 pin quick in header menu pins it first" \
+    "$(jget "$REPORT" ui.pinned_actions.header.0)" "quick"
+  check_eq "s6 pin toggle keeps menu open" "$(jget "$REPORT" ui.action_menu_open)" "header"
+  check_contains "s6 pinned actions persisted to DB" \
+    "$(db_get "$DATA/tips.db" "select value from settings where key='pinned_actions'")" '"header":["quick"'
+  shot "19-header-menu-quick-pinned-380"
+  click_rel 300 334
+  sleep 0.5
+  check_eq "s6 unpin quick restores header pins" \
+    "$(jget "$REPORT" ui.pinned_actions.header.0)" "pin"
+  click_rel 190 620 # backdrop closes menu
+  sleep 0.4
+  check_eq "s6 header menu closes on backdrop" "$(jget "$REPORT" ui.action_menu_open)" "null"
+  click_rel 290 44
+  sleep 0.4
+  press_key Escape
+  sleep 0.4
+  check_eq "s6 action menu closes on Escape" "$(jget "$REPORT" ui.action_menu_open)" "null"
+
+  # Main menu: new note executes and closes menu.
+  click_rel 329 125
+  sleep 0.4
+  check_eq "s6 main action menu opens" "$(jget "$REPORT" ui.action_menu_open)" "main"
+  shot "20-main-menu-380"
+  click_rel 170 246 # New note row
+  sleep 0.7
+  check_eq "s6 main new-note action creates a note" \
+    "$(db_get "$DATA/tips.db" 'select count(*) from notes')" "3"
+  check_eq "s6 main action closes menu" "$(jget "$REPORT" ui.action_menu_open)" "null"
+
+  # Editor menu: delete the newly created note.
+  click_rel 121 472
+  sleep 0.4
+  check_eq "s6 editor action menu opens" "$(jget "$REPORT" ui.action_menu_open)" "editor"
+  shot "21-editor-menu-380"
+  click_rel 160 398 # Delete note row
+  sleep 0.6
+  check_eq "s6 editor delete action removes note" \
+    "$(db_get "$DATA/tips.db" 'select count(*) from notes')" "2"
+
+  # Escape closes the menu even when the editor textarea owned focus.
+  click_rel 190 580 # focus editor body
+  sleep 0.3
+  click_rel 121 472
+  sleep 0.4
+  check_eq "s6 editor menu opens while editor focused" "$(jget "$REPORT" ui.action_menu_open)" "editor"
+  press_key Escape
+  sleep 0.4
+  check_eq "s6 Escape closes menu when editor had focus" "$(jget "$REPORT" ui.action_menu_open)" "null"
+
+  # Format toolbar: bold markdown insert + pin italic (kept for restart).
+  click_rel 190 250 # select first note
+  sleep 0.4
+  click_rel 329 511
+  sleep 0.4
+  check_eq "s6 format action menu opens" "$(jget "$REPORT" ui.action_menu_open)" "editorFormat"
+  shot "22-format-menu-380"
+  click_rel 170 145 # Bold row
+  sleep 1.2
+  check_eq "s6 format bold action counted" "$(jget "$REPORT" ui.format_actions)" "1"
+  check_eq "s6 format last action recorded" "$(jget "$REPORT" ui.last_format_action)" "bold"
+  check_contains "s6 format bold writes markdown to DB" \
+    "$(db_get "$DATA/tips.db" "select body from notes where id=(select id from notes order by updated_at desc, id desc limit 1)")" "**bold**"
+  shot "23-format-bold-applied-380"
+  click_rel 329 511
+  sleep 0.4
+  click_rel 338 206 # pin toggle on Italic row
+  sleep 0.5
+  check_eq "s6 pin italic moves it to front of format bar" \
+    "$(jget "$REPORT" ui.pinned_actions.editorFormat.0)" "italic"
+  check_eq "s6 format pin keeps menu open" "$(jget "$REPORT" ui.action_menu_open)" "editorFormat"
+  shot "24-format-menu-italic-pinned-380"
+  press_key Escape
+  sleep 0.4
+
+  # Todo actions: copy to clipboard and delete from row.
+  click_rel 189 90
+  sleep 0.4
+  click_rel 160 176
+  sleep 0.2
+  type_text "V2 todo"
+  press_key Return
+  sleep 0.5
+  check_eq "s6 todo created for action test" \
+    "$(db_get "$DATA/tips.db" "select count(*) from todos where title='V2 todo'")" "1"
+  click_rel 320 230
+  sleep 0.4
+  check_eq "s6 todo action menu opens" "$(jget "$REPORT" ui.action_menu_open)" "todo"
+  shot "25-todo-menu-380"
+  click_rel 140 385 # Copy text row
+  sleep 0.4
+  clip="$(xclip -o -selection clipboard 2>/dev/null || true)"
+  check_eq "s6 todo copy action writes clipboard" "$clip" "V2 todo"
+  check_eq "s6 todo action closes menu" "$(jget "$REPORT" ui.action_menu_open)" "null"
+  click_rel 286 230 # inline delete button
+  sleep 0.5
+  check_eq "s6 todo delete button removes todo" \
+    "$(db_get "$DATA/tips.db" 'select count(*) from todos')" "0"
+
+  # Settings actions: pin export (kept for restart), scroll, restore dialog.
+  click_rel 292 90
+  sleep 0.4
+  click_rel 329 143
+  sleep 0.4
+  check_eq "s6 settings action menu opens" "$(jget "$REPORT" ui.action_menu_open)" "settings"
+  shot "26-settings-menu-380"
+  click_rel 338 517 # pin toggle on Export row
+  sleep 0.5
+  check_eq "s6 pin export moves it to front of settings bar" \
+    "$(jget "$REPORT" ui.pinned_actions.settings.0)" "export"
+  check_eq "s6 settings pin keeps menu open" "$(jget "$REPORT" ui.action_menu_open)" "settings"
+  press_key Escape
+  sleep 0.4
+  click_rel 329 143
+  sleep 0.4
+  click_rel 170 346 # Window & terminal row -> scroll to preferences
+  sleep 0.8
+  shot "27-settings-scrolled-window-380"
+  click_rel 329 143
+  sleep 0.4
+  click_rel 170 396 # Data & backup row -> scroll to data card
+  sleep 0.8
+  shot "28-settings-scrolled-data-380"
+  click_rel 329 143
+  sleep 0.4
+  click_rel 170 456 # Restore from backup row -> opens dialog
+  sleep 0.6
+  shot "29-restore-dialog-from-action-380"
+  press_key Escape
+  sleep 0.4
+  check_contains "s6 pinned actions DB includes italic and export" \
+    "$(db_get "$DATA/tips.db" "select value from settings where key='pinned_actions'")" '"italic"'
+  check_contains "s6 pinned actions DB includes export" \
+    "$(db_get "$DATA/tips.db" "select value from settings where key='pinned_actions'")" '"export"'
+else
+  record "s6 launch" FAIL "app failed to start"
+fi
+
+# --- Session 6b: persistence + 700px capacity + minimize/IPC wake ----------
+if [[ -n "$DATA" && -f "$DATA/tips.db" ]]; then
+  S6_DATA="$DATA"
+  stop_app
+  S6B_DIR="$OUT/sessions/s6b-700"
+  mkdir -p "$S6B_DIR"
+  REPORT="$S6B_DIR/report.json"
+  DATA="$S6_DATA"
+  TIPS_FILE_PICKER=fallback "$BIN" \
+    --data-dir "$DATA" --report "$REPORT" \
+    --main-bounds "$WX,$WY,700,680" \
+    --no-tray --no-hotkey \
+    > "$S6B_DIR/app.log" 2>&1 < /dev/null &
+  APP_PID=$!
+  RAW6=""
+  for _ in $(seq 1 60); do
+    sleep 0.25
+    [[ -f "$REPORT" ]] && RAW6="$(jget "$REPORT" window.raw_handle 2>/dev/null || true)"
+    [[ "$RAW6" == x11:0x* ]] && break
+  done
+  if [[ "$RAW6" == x11:0x* ]]; then
+    WID="${RAW6#x11:}"
+    wmctrl -i -a "$WID" >/dev/null 2>&1 || true
+    xdotool windowactivate "$WID" >/dev/null 2>&1 || true
+    sleep 0.9
+    check_eq "s6b reopened pinned italic persisted" \
+      "$(jget "$REPORT" ui.pinned_actions.editorFormat.0)" "italic"
+    check_eq "s6b reopened pinned export persisted" \
+      "$(jget "$REPORT" ui.pinned_actions.settings.0)" "export"
+    check_eq "s6b action bar capacity at 700" "$(jget "$REPORT" ui.action_bar_capacity)" "3"
+    shot "30-actions-700-cap3" 700 680
+    # Live capacity change when the window narrows back to 380.
+    wmctrl -i -r "$WID" -e "0,$WX,$WY,380,680" >/dev/null 2>&1 || true
+    sleep 0.8
+    cap_narrow="$(jget "$REPORT" ui.action_bar_capacity)"
+    if [[ "$cap_narrow" == "2" ]]; then
+      record "s6b capacity updates live on width change" PASS "700->380 capacity 3->2"
+    else
+      record "s6b capacity updates live on width change" FAIL "capacity=$cap_narrow"
+    fi
+    shot "31-actions-380-resized-cap2" 380 680
+    wmctrl -i -r "$WID" -e "0,$WX,$WY,700,680" >/dev/null 2>&1 || true
+    sleep 0.8
+    # Minimize from the header bar (visible at capacity 3) and wake via IPC.
+    click_rel 574 44
+    sleep 0.7
+    check_eq "s6b header minimize action runs" "$(jget "$REPORT" ui.minimize_events)" "1"
+    map_state="$(xwininfo -id "$WID" 2>/dev/null | awk '/Map State:/ {print $3}')"
+    if [[ "$map_state" == "IsUnMapped" ]]; then
+      record "s6b minimize unmaps window" PASS "Map State=IsUnMapped"
+    else
+      record "s6b minimize unmaps window" FAIL "Map State=$map_state"
+    fi
+    wake_before="$(jget "$REPORT" instance.wake_requests 2>/dev/null || echo 0)"
+    timeout 10 "$BIN" --data-dir "$DATA" --no-tray --no-hotkey > "$S6B_DIR/dup.log" 2>&1 || true
+    wake_after="$wake_before"
+    for _ in $(seq 1 25); do
+      sleep 0.25
+      wake_after="$(jget "$REPORT" instance.wake_requests 2>/dev/null || echo 0)"
+      [[ "${wake_after:-0}" -gt "${wake_before:-0}" ]] && break
+    done
+    sleep 0.5
+    map_state2="$(xwininfo -id "$WID" 2>/dev/null | awk '/Map State:/ {print $3}')"
+    if [[ "$map_state2" == "IsViewable" && "${wake_after:-0}" -gt "${wake_before:-0}" ]]; then
+      record "s6b IPC wake restores minimized window" PASS "wake_requests $wake_before -> $wake_after, IsViewable"
+    else
+      record "s6b IPC wake restores minimized window" FAIL "Map State=$map_state2 wake=$wake_before->$wake_after"
+    fi
+    shot "32-restored-from-minimize-700" 700 680
+  else
+    record "s6b launch" FAIL "app failed to start; see $S6B_DIR/app.log"
+  fi
+else
+  record "s6b persistence launch" FAIL "s6 did not produce a data dir"
 fi
 
 stop_app
