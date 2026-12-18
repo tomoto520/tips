@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use gpui::{Bounds, Pixels, Window};
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
+use objc2_foundation::NSPoint;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::ChromeInfo;
@@ -76,7 +77,7 @@ pub fn move_window(window: &Window, bounds: Bounds<Pixels>) -> Result<()> {
     let x = bounds.origin.x.as_f32() as f64 * scale as f64;
     let y = bounds.origin.y.as_f32() as f64 * scale as f64;
     unsafe {
-        let _: () = msg_send![ns_window, setFrameOrigin: (x, y)];
+        let _: () = msg_send![ns_window, setFrameOrigin: NSPoint::new(x, y)];
     }
     Ok(())
 }
