@@ -141,5 +141,7 @@
   "tray.menu.pin_off": "取消置顶",
   "tray.menu.debug": "调试终端",
   "settings.restore.confirm": "从最近的本地备份恢复？会先为当前数据创建安全备份，再替换笔记、待办、设置与图片。",
-  "settings.restore.confirm_btn": "确认恢复"
+  "settings.restore.confirm_btn": "确认恢复",
+  "header.pin.tooltip.pinned": "已置顶 · 点击取消置顶",
+  "header.pin.tooltip.unpinned": "置顶窗口"
 }

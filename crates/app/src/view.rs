@@ -41,7 +41,7 @@ use crate::tray::{
 
 #[cfg(feature = "gpui-component-ui")]
 use gpui_component::{
-    ActiveTheme as _, Theme, ThemeMode, ThemeStyled as _,
+    ActiveTheme as _, Icon, Theme, ThemeMode, ThemeStyled as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
@@ -2515,6 +2515,16 @@ impl AppView {
         let primary = cx.theme().primary;
         let primary_foreground = cx.theme().primary_foreground;
         let muted_foreground = cx.theme().muted_foreground;
+        let pin_tooltip = self.i18n.t(if self.pinned {
+            "header.pin.tooltip.pinned"
+        } else {
+            "header.pin.tooltip.unpinned"
+        });
+        let pin_icon = Icon::default().data(if self.pinned {
+            include_bytes!("../assets/icons/pin.svg")
+        } else {
+            include_bytes!("../assets/icons/pin-off.svg")
+        });
         let next_locale = match self.i18n.locale() {
             Locale::ZhCn => Locale::En,
             Locale::En => Locale::ZhCn,
@@ -2597,11 +2607,9 @@ impl AppView {
                     )
                     .child(
                         Button::new("header-pin")
-                            .label(if self.pinned {
-                                self.i18n.t("header.pinned")
-                            } else {
-                                self.i18n.t("header.pin")
-                            })
+                            .icon(pin_icon)
+                            .tooltip(pin_tooltip.clone())
+                            .accessibility_label(pin_tooltip)
                             .when(self.pinned, |b| b.secondary())
                             .when(!self.pinned, |b| b.ghost())
                             .compact()

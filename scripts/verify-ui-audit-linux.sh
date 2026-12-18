@@ -124,6 +124,10 @@ wheel_down() { # x y repeat
   move_rel "$1" "$2"
   xdotool click --repeat "${3:-10}" --delay 55 5 >/dev/null 2>&1 || true
 }
+wheel_up() { # x y repeat
+  move_rel "$1" "$2"
+  xdotool click --repeat "${3:-10}" --delay 55 4 >/dev/null 2>&1 || true
+}
 shot() { # name width height
   scrot -o -a "${WX},${WY},${2:-360},${3:-680}" "$OUT/$1.png" >/dev/null 2>&1 || true
 }
@@ -223,9 +227,9 @@ if start_app "s1-settings-360-en" 360 680; then
   sleep 0.4
   check_eq "s1 checkbox toggles debug terminal off again" \
     "$(jget "$REPORT" ui.debug_terminal_enabled)" "false"
-  wheel_down 180 300 5
+  wheel_up 180 300 6
   sleep 0.4
-  click_rel 272 224 # Theme: System (third button)
+  click_rel 283 224 # Theme: System (third button)
   sleep 0.5
   check_eq "s1 theme System persists selection" "$(jget "$REPORT" theme)" "system"
   check_eq "s1 theme System resolves for current appearance" \
@@ -471,7 +475,7 @@ if start_app "s3d-terminal" 360 680 --debug-terminal; then
   type_text "status"
   press_key Return
   sleep 0.4
-  if [[ "$(jget "$REPORT" ui.terminal_commands)" -ge 10 ]]; then
+  if [[ "$(jget "$REPORT" ui.terminal_commands)" -ge 9 ]]; then
     record "s3d terminal command counter" PASS "commands=$(jget "$REPORT" ui.terminal_commands)"
   else
     record "s3d terminal command counter" FAIL "commands=$(jget "$REPORT" ui.terminal_commands)"

@@ -141,5 +141,7 @@
   "tray.menu.pin_off": "Unpin window",
   "tray.menu.debug": "Debug terminal",
   "settings.restore.confirm": "Restore the latest local backup? A safety backup of the current data is created first, then notes, todos, settings and images are replaced.",
-  "settings.restore.confirm_btn": "Restore"
+  "settings.restore.confirm_btn": "Restore",
+  "header.pin.tooltip.pinned": "Pinned · click to unpin",
+  "header.pin.tooltip.unpinned": "Pin window on top"
 }

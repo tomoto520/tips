@@ -374,6 +374,8 @@ else
   record "hotkey: new binding triggers event" FAIL "no event for Ctrl+Alt+K"
 fi
 shot "09-settings-hotkey"
+xdotool key Escape >/dev/null 2>&1 || true # close quick capture opened by the global hotkey
+sleep 0.4
 
 # --- Notes: delete selected note -------------------------------------------
 click_rel 85 96     # Notes tab (English labels)
