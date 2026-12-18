@@ -20,9 +20,11 @@ jobs:
     name: Build Linux (tar.gz + deb)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -59,9 +61,11 @@ jobs:
     name: Build Windows (zip, not verified on real hardware)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -99,9 +103,11 @@ jobs:
     name: Build macOS (.app tar.gz)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
 
       - uses: dtolnay/rust-toolchain@stable
 
