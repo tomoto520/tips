@@ -105,6 +105,7 @@ pub struct UiReport {
     pub debug_terminal_visible: bool,
     pub debug_terminal_forced: bool,
     pub layout_mode: String,
+    pub active_tab: String,
     pub drag_events: u32,
     pub resize_events: u32,
     pub last_resize_edge: Option<String>,

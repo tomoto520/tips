@@ -13,7 +13,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::AppContext as _;
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, CursorStyle, FontWeight, ImageSource,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render,
     ResizeEdge, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, Window,
     div, hsla, point, px, relative, rems,
 };
@@ -39,10 +39,10 @@ use crate::tray::{
 
 #[cfg(feature = "gpui-component-ui")]
 use gpui_component::{
-    ActiveTheme as _, Theme, ThemeMode,
+    ActiveTheme as _, Theme, ThemeMode, ThemeStyled as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState, SliderValue},
     text::TextView,
@@ -208,6 +208,7 @@ impl AppView {
         report.ui.debug_terminal_forced = debug_terminal_forced;
         report.ui.layout_mode = layout_mode_for_width(window.bounds().size.width.as_f32())
             .to_string();
+        report.ui.active_tab = "notes".to_string();
         report.ui.window_resizable = true;
         report.ui.min_window_width = MIN_WINDOW_WIDTH;
         report.ui.min_window_height = MIN_WINDOW_HEIGHT;
@@ -433,20 +434,22 @@ impl AppView {
                                 "global hotkey pressed (count={})",
                                 view.hotkey_count
                             );
-                            window.activate_window();
+                            view.wake_and_focus(window, "hotkey");
                             changed = true;
                         }
                     }
                     while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
                         if event.id == MENU_QUIT_ID {
                             log::info!("tray menu: quit");
+                            view.flush_before_close(cx);
                             cx.quit();
                         } else if event.id == MENU_SHOW_ID {
                             log::info!("tray menu: show");
-                            window.activate_window();
+                            view.wake_and_focus(window, "tray show");
+                            changed = true;
                         } else if event.id == MENU_NEW_NOTE_ID {
                             log::info!("tray menu: new note");
-                            window.activate_window();
+                            view.wake_and_focus(window, "tray new note");
                             #[cfg(feature = "gpui-component-ui")]
                             view.new_note(window, cx);
                             #[cfg(not(feature = "gpui-component-ui"))]
@@ -457,12 +460,12 @@ impl AppView {
                             changed = true;
                         } else if event.id == MENU_TODOS_ID {
                             log::info!("tray menu: todos");
-                            window.activate_window();
+                            view.wake_and_focus(window, "tray todos");
                             view.set_tab(Tab::Todos, cx);
                             changed = true;
                         } else if event.id == MENU_SETTINGS_ID {
                             log::info!("tray menu: settings");
-                            window.activate_window();
+                            view.wake_and_focus(window, "tray settings");
                             view.set_tab(Tab::Settings, cx);
                             changed = true;
                         }
@@ -749,6 +752,13 @@ impl AppView {
         #[cfg(feature = "gpui-component-ui")]
         self.flush_autosave(cx);
         self.tab = tab;
+        self.report.ui.active_tab = match tab {
+            Tab::Notes => "notes",
+            Tab::Todos => "todos",
+            Tab::Settings => "settings",
+        }
+        .to_string();
+        self.report.write(self.report_path.as_deref());
         cx.notify();
     }
 
@@ -825,6 +835,7 @@ impl AppView {
             self.record_error("save theme", err, cx);
         }
         apply_component_theme(theme, cx);
+        apply_component_font_size(self.font_size, cx);
         self.report.theme = theme.to_string();
         self.report.write(self.report_path.as_deref());
         log::info!("theme switched to {theme}");
@@ -889,6 +900,60 @@ impl AppView {
         self.report.write(self.report_path.as_deref());
         log::info!("font size set to {next}px (rem {}px)", font_rem_size(next));
         cx.notify();
+    }
+
+    fn sync_preferences_from_db(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let opacity = parse_opacity_setting(
+            self.db.get_setting("opacity").ok().flatten().as_deref(),
+        );
+        let font_size = parse_font_size_setting(
+            self.db.get_setting("font_size").ok().flatten().as_deref(),
+        );
+        let debug_terminal = parse_bool_setting(
+            self.db
+                .get_setting("debug_terminal")
+                .ok()
+                .flatten()
+                .as_deref(),
+        );
+        let schedule = backup::read_schedule(&self.db);
+        self.opacity_percent = opacity;
+        self.font_size = font_size;
+        self.debug_terminal_enabled = debug_terminal;
+        self.backup_on_startup = schedule.on_startup;
+        self.backup_daily = schedule.daily;
+        window.set_rem_size(px(font_rem_size(font_size)));
+        #[cfg(feature = "gpui-component-ui")]
+        {
+            apply_component_font_size(font_size, cx);
+            self.opacity_slider.update(cx, |state, cx| {
+                state.set_value(opacity as f32, window, cx);
+            });
+        }
+        self.report.backup.on_startup = schedule.on_startup;
+        self.report.backup.daily = schedule.daily;
+        self.report.ui.opacity_percent = opacity;
+        self.report.ui.font_size = font_size;
+        self.report.ui.font_rem_size = font_rem_size(font_size) as u32;
+        self.report.ui.debug_terminal_enabled = debug_terminal;
+        self.report.ui.debug_terminal_visible = self.debug_terminal_visible();
+        cx.notify();
+    }
+
+    fn wake_and_focus(&mut self, window: &mut Window, context: &str) {
+        window.activate_window();
+        if let Err(err) = platform::show_and_focus(window) {
+            let message = format!("{err:#}");
+            log::error!("{context} activation failed: {message}");
+            self.report.errors.push(format!("{context}: {message}"));
+        }
+    }
+
+    pub(crate) fn flush_before_close(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "gpui-component-ui")]
+        self.flush_autosave(cx);
+        self.report.write(self.report_path.as_deref());
+        let _ = cx;
     }
 
     fn begin_window_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1092,6 +1157,8 @@ impl AppView {
                     self.reload_todos(cx);
                     self.todo_input
                         .update(cx, |state, cx| state.set_value("", window, cx));
+                    self.todo_input
+                        .update(cx, |state, cx| state.focus(window, cx));
                     log::info!("todo created: id={id}");
                     cx.notify();
                 }
@@ -1176,6 +1243,28 @@ impl AppView {
     }
 
     // --- Images -------------------------------------------------------------
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn focus_editor_or_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_note_id.is_none() {
+            return;
+        }
+        if self.note_mode == NoteMode::Edit {
+            self.editor
+                .update(cx, |state, cx| state.focus(window, cx));
+        } else {
+            self.title_input
+                .update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn close_image_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.image_dialog_open = false;
+        self.image_error = None;
+        self.focus_editor_or_title(window, cx);
+        cx.notify();
+    }
 
     #[cfg(feature = "gpui-component-ui")]
     fn open_image_fallback_dialog(
@@ -1295,6 +1384,7 @@ impl AppView {
         self.image_dialog_open = false;
         self.image_error = None;
         self.on_editor_changed(cx);
+        self.focus_editor_or_title(window, cx);
         log::info!("image inserted: {relative}");
         self.report.write(self.report_path.as_deref());
         cx.notify();
@@ -1306,7 +1396,7 @@ impl AppView {
         let alt = self.image_alt_input.read(cx).value().to_string();
         let trimmed = raw_path.trim_matches('"');
         if trimmed.is_empty() {
-            let message = "image path is empty".to_string();
+            let message = self.i18n.t("image.error.empty");
             log::error!("image insert failed: {message}");
             self.image_error = Some(message.clone());
             self.report.errors.push(format!("image: {message}"));
@@ -1504,6 +1594,7 @@ impl AppView {
                 {
                     self.set_locale(locale, window, cx);
                 }
+                self.sync_preferences_from_db(window, cx);
                 let notes_count = summary.notes.to_string();
                 self.data_notice = Some(self.i18n.tf(
                     "settings.restore.done",
@@ -1618,7 +1709,7 @@ impl AppView {
         }
 
         let content = match self.tab {
-            Tab::Notes => self.render_notes(width, cx),
+            Tab::Notes => self.render_notes(width, window, cx),
             Tab::Todos => self.render_todos(cx),
             Tab::Settings => self.render_settings(window, cx),
         };
@@ -1641,7 +1732,7 @@ impl AppView {
             .border_1()
             .border_color(border)
             .child(self.render_header(cx))
-            .child(self.render_tabs(cx))
+            .child(self.render_tabs(window, cx))
             .child(
                 div()
                     .flex_1()
@@ -1752,7 +1843,7 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_tabs(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted;
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
@@ -1776,9 +1867,23 @@ impl AppView {
         for (tab, key) in tabs {
             let active = self.tab == tab;
             let label = self.i18n.t(key);
+            let focus_handle = window
+                .use_keyed_state(
+                    SharedString::from(format!("mvp-tab-focus-{key}")),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone()
+                .tab_index(0)
+                .tab_stop(true);
+            let focused = focus_handle.is_focused(window);
             row = row.child(
                 div()
                     .id(SharedString::from(format!("mvp-tab-{key}")))
+                    .track_focus(&focus_handle)
+                    .tab_index(0)
+                    .tab_stop(true)
                     .flex_1()
                     .flex()
                     .justify_center()
@@ -1789,6 +1894,12 @@ impl AppView {
                     .text_color(if active { foreground } else { muted_foreground })
                     .when(active, |el| el.bg(background).shadow_xs())
                     .when(active, |el| el.font_weight(FontWeight::SEMIBOLD))
+                    .when(focused, |el| el.focus_ring_style(window, cx))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.set_tab(tab, cx);
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_tab(tab, cx)
                     }))
@@ -1799,7 +1910,12 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_notes(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn render_notes(
+        &mut self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let background = cx.theme().background;
         let border = cx.theme().border;
         let muted_foreground = cx.theme().muted_foreground;
@@ -1818,8 +1934,9 @@ impl AppView {
         let empty_action = self.i18n.t("notes.empty_action");
         let selected = self.selected_note_id;
         let notes = self.notes.clone();
+        let empty = notes.is_empty();
 
-        let top = div()
+        let mut top = div()
             .flex()
             .items_center()
             .justify_between()
@@ -1846,8 +1963,9 @@ impl AppView {
                             .line_height(rems(1.35))
                             .child(count_label),
                     ),
-            )
-            .child(
+            );
+        if !empty {
+            top = top.child(
                 Button::new("notes-new")
                     .label(new_label)
                     .primary()
@@ -1856,6 +1974,7 @@ impl AppView {
                         this.new_note(window, cx)
                     })),
             );
+        }
 
         let mut list = div()
             .id("mvp-notes-list")
@@ -1877,16 +1996,6 @@ impl AppView {
                     .max_h(px(280.))
                     .flex_shrink_0()
             });
-        if notes.is_empty() {
-            list = list.child(
-                div()
-                    .p_3()
-                    .text_sm()
-                    .line_height(rems(1.45))
-                    .text_color(muted_foreground)
-                    .child(empty_label.clone()),
-            );
-        }
         for note in notes {
             let is_selected = selected == Some(note.id);
             let title = if note.title.trim().is_empty() {
@@ -1896,8 +2005,22 @@ impl AppView {
             };
             let summary = note_summary(&note.body, 42);
             let id = note.id;
+            let focus_handle = window
+                .use_keyed_state(
+                    SharedString::from(format!("mvp-note-focus-{id}")),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone()
+                .tab_index(0)
+                .tab_stop(true);
+            let focused = focus_handle.is_focused(window);
             let mut card = div()
                 .id(SharedString::from(format!("mvp-note-card-{id}")))
+                .track_focus(&focus_handle)
+                .tab_index(0)
+                .tab_stop(true)
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -1910,6 +2033,12 @@ impl AppView {
                 .bg(if is_selected { list_active } else { background })
                 .border_color(if is_selected { list_active_border } else { border })
                 .hover(move |style| style.bg(list_hover))
+                .when(focused, |el| el.focus_ring_style(window, cx))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.select_note(id, window, cx);
+                    }
+                }))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select_note(id, window, cx)
                 }))
@@ -1979,7 +2108,9 @@ impl AppView {
             .flex_col()
             .gap_2()
             .child(top);
-        if wide {
+        if empty {
+            page = page.child(editor_area);
+        } else if wide {
             page = page.child(
                 div()
                     .flex_1()
@@ -2170,6 +2301,7 @@ impl AppView {
 
         let heading = self.i18n.t("todos.heading");
         let add_label = self.i18n.t("todos.add");
+        let delete_label = self.i18n.t("todos.delete");
         let empty_label = self.i18n.t("todos.empty");
         let done = self.todos.iter().filter(|todo| todo.completed).count();
         let total = self.todos.len();
@@ -2259,6 +2391,7 @@ impl AppView {
                     .child(
                         Checkbox::new(SharedString::from(format!("mvp-todo-check-{id}")))
                             .checked(completed)
+                            .accessibility_label(todo.title.clone())
                             .on_click(cx.listener(
                                 move |this, checked: &bool, _window, cx| {
                                     this.toggle_todo(id, *checked, cx)
@@ -2267,8 +2400,10 @@ impl AppView {
                     )
                     .child(
                         div()
+                            .id(SharedString::from(format!("mvp-todo-title-{id}")))
                             .flex_1()
                             .min_w(px(0.))
+                            .cursor_pointer()
                             .text_sm()
                             .line_height(rems(1.4))
                             .truncate()
@@ -2278,11 +2413,18 @@ impl AppView {
                                 foreground
                             })
                             .when(completed, |el| el.line_through())
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.toggle_todo(id, !completed, cx)
+                                },
+                            ))
                             .child(todo.title),
                     )
                     .child(
                         Button::new(SharedString::from(format!("mvp-todo-delete-{id}")))
                             .label("×")
+                            .tooltip(delete_label.clone())
+                            .accessibility_label(delete_label.clone())
                             .compact()
                             .ghost()
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -2343,6 +2485,12 @@ impl AppView {
         let backup_startup_label = self.i18n.t("settings.backup.startup");
         let backup_daily_label = self.i18n.t("settings.backup.daily");
         let autostart_enabled = self.autostart_enabled;
+        let autostart_error = self.report.autostart.error.clone();
+        let autostart_status = self.i18n.t(if autostart_enabled {
+            "settings.autostart.on"
+        } else {
+            "settings.autostart.off"
+        });
         let backup_on_startup = self.backup_on_startup;
         let backup_daily = self.backup_daily;
         let data_notice = self.data_notice.clone();
@@ -2441,7 +2589,7 @@ impl AppView {
                     ),
             );
 
-        let mut font_row = div().flex().items_center().gap_1();
+        let mut font_row = div().flex().flex_wrap().items_center().gap_1();
         for option in FONT_SIZE_OPTIONS {
             let name = match option {
                 12 => self.i18n.t("settings.font.small"),
@@ -2522,23 +2670,12 @@ impl AppView {
         let mut general_card = card()
             .child(card_title(general_label))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Checkbox::new("settings-debug-terminal")
-                            .checked(debug_enabled)
-                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                                this.set_debug_terminal(*checked, cx)
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .line_height(rems(1.4))
-                            .child(debug_label),
-                    ),
+                Checkbox::new("settings-debug-terminal")
+                    .checked(debug_enabled)
+                    .label(debug_label)
+                    .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                        this.set_debug_terminal(*checked, cx)
+                    })),
             )
             .child(row_label(debug_hint));
         if debug_forced {
@@ -2551,24 +2688,27 @@ impl AppView {
             );
         }
         general_card = general_card.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    Checkbox::new("settings-autostart")
-                        .checked(autostart_enabled)
-                        .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                            this.set_autostart(*checked, cx)
-                        })),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .line_height(rems(1.4))
-                        .child(autostart_label),
-                ),
+            Checkbox::new("settings-autostart")
+                .checked(autostart_enabled)
+                .label(autostart_label)
+                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                    this.set_autostart(*checked, cx)
+                })),
         );
+        if let Some(err) = autostart_error {
+            general_card = general_card.child(
+                div()
+                    .text_xs()
+                    .text_color(danger)
+                    .line_height(rems(1.35))
+                    .child(
+                        self.i18n
+                            .tf("settings.autostart.error", &[("error", &err)]),
+                    ),
+            );
+        } else {
+            general_card = general_card.child(row_label(autostart_status));
+        }
 
         let mut hotkey_card = card()
             .child(card_title(hotkey_label))
@@ -2617,6 +2757,7 @@ impl AppView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(
@@ -2654,46 +2795,24 @@ impl AppView {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Checkbox::new("settings-backup-startup")
-                            .checked(backup_on_startup)
-                            .on_click(cx.listener(
-                                move |this, checked: &bool, _window, cx| {
-                                    this.set_backup_schedule(*checked, backup_daily, cx)
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .line_height(rems(1.4))
-                            .child(backup_startup_label),
-                    ),
+                Checkbox::new("settings-backup-startup")
+                    .checked(backup_on_startup)
+                    .label(backup_startup_label)
+                    .on_click(cx.listener(
+                        move |this, checked: &bool, _window, cx| {
+                            this.set_backup_schedule(*checked, backup_daily, cx)
+                        },
+                    )),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Checkbox::new("settings-backup-daily")
-                            .checked(backup_daily)
-                            .on_click(cx.listener(
-                                move |this, checked: &bool, _window, cx| {
-                                    this.set_backup_schedule(backup_on_startup, *checked, cx)
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .line_height(rems(1.4))
-                            .child(backup_daily_label),
-                    ),
+                Checkbox::new("settings-backup-daily")
+                    .checked(backup_daily)
+                    .label(backup_daily_label)
+                    .on_click(cx.listener(
+                        move |this, checked: &bool, _window, cx| {
+                            this.set_backup_schedule(backup_on_startup, *checked, cx)
+                        },
+                    )),
             );
         if let Some(notice) = data_notice {
             data_card = data_card.child(
@@ -2964,7 +3083,10 @@ impl AppView {
         let cancel_label = self.i18n.t("image.cancel");
 
         let mut card = div()
-            .w(px(332.))
+            .relative()
+            .occlude()
+            .w_full()
+            .max_w(px(332.))
             .flex()
             .flex_col()
             .gap_2()
@@ -3007,10 +3129,8 @@ impl AppView {
                         .label(cancel_label)
                         .ghost()
                         .compact()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.image_dialog_open = false;
-                            this.image_error = None;
-                            cx.notify();
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.close_image_dialog(window, cx);
                         })),
                 )
                 .child(
@@ -3025,6 +3145,7 @@ impl AppView {
         );
 
         div()
+            .id("image-dialog-overlay")
             .absolute()
             .top_0()
             .left_0()
@@ -3033,7 +3154,22 @@ impl AppView {
             .flex()
             .items_center()
             .justify_center()
+            .p_2()
             .bg(hsla(0., 0., 0., 0.32))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.close_image_dialog(window, cx);
+            }))
+            .child(
+                div()
+                    .id("image-dialog-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.close_image_dialog(window, cx);
+                    })),
+            )
             .child(card)
             .into_any_element()
     }

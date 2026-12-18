@@ -654,6 +654,8 @@ fn main() {
     report.write(args.report.as_deref());
 
     let app = gpui_platform::application();
+    #[cfg(feature = "gpui-component-ui")]
+    let app = app.with_assets(gpui_kit_assets::Assets);
     app.run(move |cx: &mut App| {
         #[cfg(feature = "gpui-component-ui")]
         {
@@ -861,6 +863,11 @@ fn main() {
                     debug_terminal_forced,
                     Vec::new(),
                 )
+            });
+            let view_for_close = view.clone();
+            window.on_window_should_close(cx, move |_window, cx| {
+                view_for_close.update(cx, |view, cx| view.flush_before_close(cx));
+                true
             });
             #[cfg(feature = "gpui-component-ui")]
             {

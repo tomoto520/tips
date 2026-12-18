@@ -97,5 +97,7 @@
   "lang.en": "English",
   "lang.zh": "简体中文",
   "theme.light": "浅色",
-  "theme.dark": "深色"
+  "theme.dark": "深色",
+  "settings.autostart.error": "开机自启设置失败：{error}",
+  "image.error.empty": "请选择图片路径"
 }
