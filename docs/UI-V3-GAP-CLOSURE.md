@@ -62,3 +62,55 @@
 ## 5. Windows 包
 
 见 `/trae/shared/agv2_ff277019355c7780b9403cf8dd2573e57934abbd/tips-current/BUILD-INFO.txt`（新 zip 大小、SHA-256、构建命令、fxc 原始错误保留位置、未在 Windows 真机验证声明）。
+
+## 6. 独立复核 P1 修复（2026-12-19，在拖拽 P0 之后完成）
+
+| 复核项 | 状态 | 根因 / 修复 | 复验证据 |
+|---|---|---|---|
+| 笔记卡片 3 缺少 56×44 r8 缩略图、正文通栏 | 关闭 | 验证数据中只有第 1 张 base64 SVG 被转成 `images/arch.png`，第 3 张仍是 data URI（应用只解析本地相对/绝对路径图片）；重建 seed 把两张 SVG 都落成 `data/images/{arch,sage}.png`（rsvg-convert 640×440）并在正文改写为 `images/arch.png` / `images/sage.png`；实现端卡片 3 走缩略图列，文本列 270px，缩略图 56×44 r8 | `v3-final/after-380-notes.png`、`compare-notes.png`（卡片 1/3 缩略图均已加载） |
+| 三张卡片摘要保留 Markdown 标记、无省略号 | 关闭 | `v3::strip_markdown` 按原型 `stripMarkdown` 逐条移植：图片→空格、代码围栏→空格、链接仅留文字、行首 `#`/`>`/无序列表（含任务框）/有序列表标记剥离、`* _ ~ \`` 移除、空白折叠；卡片用 `window.text_system().shape_text` 按实际文本列宽（有缩略图 270px / 无 334px）二分裁剪到 ≤2 行并追加 `…`（GPUI `line_clamp` 本身不产生省略号，保留其作为兜底） | `metrics.json` notes：卡片 1/2 末行均以 `…` 结束；卡片 3 全文 47 字恰好 2 行、句号结尾；文字行锚点 dy 0～-1px |
+| 设置页字体预览字重 400、实时预览未按首行 baseline | 关闭 | 按原型 `.ext-font-preview b { color: var(--ink); font-weight: 600 }` 将预览正文改为 `ink` + 600；GPUI `items_baseline` 对齐到最后一行基线，改为 `items_start` + 标签 `mt(7px)` 对齐首行基线（标签行高 8.5×1.55） | `compare-settings.png`、`metrics.json` settings：正文行 520–532 / 541–554，标签 524–531 与 v3 完全一致（dy=0） |
+| 待办行操作按钮可见性统一 | 关闭（口径：常显） | 采用“常显”口径：今日/明天/稍后/已完成所有行统一显示 30×30 r9 操作按钮（与 v3 在无 hover/触控回退 `@media (hover:none)` 下的 380 截图一致，且触控/键盘可发现）；不做逐行 hover-only 差异 | `compare-todos.png`；全分组每行均显示 |
+| 编辑页补同数据截图覆盖托盘/footnote | 关闭 | 与笔记 3 同源数据：正文含 `![](images/arch.png)` 相对路径、托盘缩略图已加载（含移除钮）、脚注 `MARKDOWN · 本地自动保存` 均在 380×680 内可见 | `v3-final/after-380-editor.png`（正文 5 行 + 托盘 + footnote 完整入镜） |
+
+复跑 380×680 对照（v3 | before 8818d21 | after 当前）：`compare-*.png` 全部更新；`metrics.json` 重新生成：notes/editor/settings 最大 dy ≤1px，todos 最大 dy = 2px（明天/稍后组累计）；无新增 >2px 偏差。原型未改动。
+
+## 7. Windows 拖拽 P0 修复（2026-12-19）
+
+### 7.1 调用链（修复前）
+- `crates/app/src/view.rs`: `render_header` 中 `#titlebar-drag`（`.flex_1` 的左侧品牌区）绑定 `.on_mouse_down(MouseButton::Left, ...)` → `AppView::begin_window_drag` → `window.start_window_move()`（GPUI `Window::start_window_move`，`gpui-0.3.0/src/window.rs:3696`）。
+- `gpui-0.3.0/src/platform.rs:1472`: `PlatformWindow::start_window_move(&self) {}` 默认为空实现；仅 `gpui_platform_linux`（X11 `linux/x11/window.rs:1862`、Wayland `linux/wayland/window.rs:2142`）和 `gpui_platform_macos`（`window.rs:2460`）覆写；`gpui_platform_windows-0.3.0` 无任何 `start_window_move` 实现（grep 0 处）→ **Windows 上是 no-op**，即用户反馈“无法拖动”的根因。
+
+### 7.2 修复（修复后）
+- 新增 `crates/app/src/platform/mod.rs:117 start_window_drag(window)`：Linux/macOS 仍调用 `window.start_window_move()`（行为不变）；Windows 调 `platform/windows.rs:132 start_window_drag`。
+- Windows 路径：`GetCursorPos` 取物理屏幕像素坐标 → `ReleaseCapture()` → `SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(x, y))`，进入 `DefWindowProcW` 的系统移动循环（自带 Snap、多显示器与 DPI 切换）。`WM_NCLBUTTONDOWN` 的 lParam 本身就是物理屏幕坐标，`GetCursorPos` 同坐标系，因此不需要逻辑→物理 DPI 换算；坐标打包由 `platform::nc_lparam` 处理并单测（含负坐标多屏）。
+- 按钮排除：`#titlebar-drag` 仅包含品牌 mark/`tips` 与空白区（`flex_1`）；pin/settings/more 及子页返回/动作按钮均在兄弟 `action_bar` 中，不在拖拽区命中范围内，不会触发拖动。
+- `begin_window_drag` 捕获平台错误写入 `report.errors` 与日志；若 `GetCursorPos` 失败会明确记录，不会静默。
+- 交叉编译产物证据：`llvm-objdump -p target/x86_64-pc-windows-msvc/release/tips-app.exe` 的 `user32.dll` 导入表包含 `GetCursorPos`、`ReleaseCapture`、`SendMessageW`。
+- Linux 回归：Xvfb 下鼠标按下标题栏触发 `begin_window_drag`（日志 `window drag started`，与修复前相同调用 `start_window_move()`），按钮/页面点击流程正常。
+
+### 7.3 Windows 真机验证清单（Linux 无法验证的明确标“缺条件/待真机”）
+
+| # | 验证项 | Linux 本机可验证性 | Windows 状态 |
+|---|---|---|---|
+| 1 | 标题栏空白处左键拖动 | 无法验证 Win32 路径（Xvfb 只走 X11 `start_window_move`，修复前已验证有效） | **缺条件，待用户真机复验** |
+| 2 | pin / 设置 / 更多按钮不触发拖动，点击功能正常 | 仅可验证区域布局不相交；点击设置/返回流程已回归 | **缺条件，待用户真机复验** |
+| 3 | 最大化/还原后仍可拖动 | 不可验证 | **缺条件，待用户真机复验** |
+| 4 | DPI 125% / 150% 与跨屏拖动 | 不可验证（代码使用物理像素 `GetCursorPos`） | **缺条件，待用户真机复验** |
+| 5 | 8 向缩放（边缘/角） | 不可验证（沿用既有 GPUI 缩放路径，本轮未改） | **缺条件，待用户真机复验** |
+| 6 | 边缘吸附（Snap） | 不可验证（系统 move loop 行为） | **缺条件，待用户真机复验** |
+| 7 | 标题栏双击最大化 | 不可验证；当前 `on_mouse_down` 走 `WM_NCLBUTTONDOWN`，未额外实现双击 | 若产品要求双击最大化，需真机确认或后续改用 `WM_NCHITTEST`/`WindowControlArea::Drag` 方案 |
+| 8 | 无边框/透明窗口与置顶下拖动 | 不可验证（Win32 客户区捕获释放逻辑） | **缺条件，待用户真机复验** |
+
+> 说明：以上 Windows 项不得标“通过”；本轮只完成代码、交叉编译、导入表静态证据与 Linux 非回归检查。
+
+## 8. P2 未关闭项（按要求列入关闭表，本轮不改）
+
+| ID | 项目 | 状态 | 说明 / 后续 |
+|---|---|---|---|
+| P2-1 | 柔光 / 颗粒 | 未关闭 | 原型背景有轻微径向柔光与颗粒纹理；当前为纯底色 `#F4EFE5`（色差 ≤2，但纹理缺失） |
+| P2-2 | sage 高光 | 未关闭 | 当前 sage 卡已有 145° 渐变与引号水印，缺少原型顶部高光层 |
+| P2-3 | new-note 投影 | 未关闭 | 主体动作按钮投影未完全按原型叠层 |
+| P2-4 | 主题卡斜分割 | 未关闭 | 原型主题预览卡的斜向分割/高光细节未逐像素复刻 |
+| P2-5 | 字距（letter-spacing） | 未关闭 | CSS 字距未在 GPUI 逐元素复刻，当前依赖字体默认字距 |
+| P2-6 | 托盘 8px | 未关闭 | 附件托盘局部 8px 间距/圆角细节待收口（当前 13/10、58×43 r8 主体一致） |

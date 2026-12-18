@@ -340,59 +340,170 @@ pub fn note_is_quote(note: &Note) -> bool {
     note.variant == "quote" || note.tag == "thought"
 }
 
-/// Plain-text excerpt similar to the prototype's markdown stripper.
-pub fn plain_excerpt(body: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    let mut chars = body.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '!' && chars.peek() == Some(&'[') {
-            // Skip `![alt](url)`.
-            let mut s = String::from("![");
-            let mut closed_alt = false;
-            for c in chars.by_ref() {
-                s.push(c);
-                if c == ']' {
-                    closed_alt = true;
-                    break;
-                }
-            }
-            if closed_alt && chars.peek() == Some(&'(') {
-                let mut depth = 0i32;
-                for c in chars.by_ref() {
-                    if c == '(' {
-                        depth += 1;
-                    } else if c == ')' {
-                        depth -= 1;
-                        if depth <= 0 {
-                            break;
-                        }
+/// Port of the prototype's `stripMarkdown(text)`:
+/// images/code fences → space, links → label, leading heading/quote/list
+/// markers removed, inline `* _ ~ \`` removed, whitespace collapsed + trimmed.
+pub fn strip_markdown(text: &str) -> String {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+
+    // Remove fenced code blocks ```...```.
+    let mut without_fences = String::new();
+    let mut rest = normalized.as_str();
+    loop {
+        match rest.find("```") {
+            Some(start) => {
+                without_fences.push_str(&rest[..start]);
+                let after = &rest[start + 3..];
+                match after.find("```") {
+                    Some(end) => {
+                        without_fences.push(' ');
+                        rest = &after[end + 3..];
+                    }
+                    None => {
+                        rest = "";
+                        break;
                     }
                 }
             }
-            out.push(' ');
-            continue;
-        }
-        if matches!(ch, '#' | '*' | '_' | '`' | '>' | '[' | ']' | '(' | ')') {
-            continue;
-        }
-        if ch == '-' && out.ends_with('\n') {
-            continue;
-        }
-        if ch.is_whitespace() {
-            if !out.ends_with(' ') && !out.is_empty() {
-                out.push(' ');
+            None => {
+                without_fences.push_str(rest);
+                break;
             }
-            continue;
         }
-        out.push(ch);
     }
-    let trimmed = out.trim();
-    if trimmed.chars().count() > max_chars {
-        let mut s: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+
+    // Replace ![alt](url) with a space.
+    let chars: Vec<char> = without_fences.chars().collect();
+    let mut step1 = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '!' && i + 1 < chars.len() && chars[i + 1] == '[' {
+            if let Some(close_alt) = (i + 2..chars.len()).find(|&j| chars[j] == ']') {
+                if close_alt + 1 < chars.len() && chars[close_alt + 1] == '(' {
+                    if let Some(rel_close) = (close_alt + 2..chars.len()).find(|&j| chars[j] == ')') {
+                        step1.push(' ');
+                        i = rel_close + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        step1.push(chars[i]);
+        i += 1;
+    }
+
+    // Replace [label](url) with label.
+    let chars: Vec<char> = step1.chars().collect();
+    let mut step2 = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '[' {
+            if let Some(close_label) = (i + 1..chars.len()).find(|&j| chars[j] == ']') {
+                if close_label + 1 < chars.len() && chars[close_label + 1] == '(' {
+                    if let Some(rel_close) = (close_label + 2..chars.len()).find(|&j| chars[j] == ')') {
+                        for c in &chars[i + 1..close_label] {
+                            step2.push(*c);
+                        }
+                        i = rel_close + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        step2.push(chars[i]);
+        i += 1;
+    }
+
+    let mut lines = String::new();
+    for (idx, raw_line) in step2.split('\n').enumerate() {
+        if idx > 0 {
+            lines.push('\n');
+        }
+        let mut line = raw_line;
+        if let Some(rest) = line.strip_prefix('>') {
+            line = rest.strip_prefix(' ').unwrap_or(rest);
+        }
+        let hashes = line.chars().take_while(|&c| c == '#').count();
+        if (1..=6).contains(&hashes) {
+            let after = &line[hashes..];
+            if after.chars().next().is_some_and(char::is_whitespace) {
+                line = after.trim_start();
+            }
+        }
+        // Unordered list: optional whitespace, [-*+], whitespace, optional task box.
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        let mut list_rest = None;
+        let mut it = trimmed.char_indices().peekable();
+        if let Some((_, marker)) = it.next() {
+            if matches!(marker, '-' | '*' | '+') {
+                if let Some(&(ws_idx, ws)) = it.peek() {
+                    if ws.is_whitespace() {
+                        let mut rest = &trimmed[ws_idx..];
+                        rest = rest.trim_start();
+                        // Optional task list marker: [ ] / [x] / [X] + whitespace.
+                        if let Some(after_box) = rest.strip_prefix('[') {
+                            let mut box_chars = after_box.chars();
+                            if let (Some(mark), Some(']')) = (box_chars.next(), box_chars.next()) {
+                                if matches!(mark, ' ' | 'x' | 'X') {
+                                    let tail = &after_box[2..];
+                                    if tail.chars().next().is_some_and(char::is_whitespace) {
+                                        rest = tail.trim_start();
+                                    }
+                                }
+                            }
+                        }
+                        list_rest = Some(rest);
+                    }
+                }
+            }
+        }
+        if let Some(rest) = list_rest {
+            line = rest;
+        } else {
+            // Ordered list: optional whitespace, digits, [.)], whitespace.
+            let trimmed = line.trim_start_matches([' ', '\t']);
+            let digits = trimmed.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits > 0 {
+                let after = &trimmed[digits..];
+                let mut after_chars = after.chars();
+                if let Some(punct) = after_chars.next() {
+                    if matches!(punct, '.' | ')')
+                        && after_chars.next().is_some_and(char::is_whitespace)
+                    {
+                        line = after[1..].trim_start();
+                    }
+                }
+            }
+        }
+        lines.push_str(line);
+    }
+
+    let cleaned: String = lines
+        .chars()
+        .filter(|c| !matches!(c, '*' | '_' | '~' | '`'))
+        .collect();
+    let mut collapsed = String::new();
+    for ch in cleaned.chars() {
+        if ch.is_whitespace() {
+            if !collapsed.ends_with(' ') {
+                collapsed.push(' ');
+            }
+        } else {
+            collapsed.push(ch);
+        }
+    }
+    collapsed.trim().to_string()
+}
+
+/// Plain-text excerpt: prototype `stripMarkdown` plus optional char cap.
+pub fn plain_excerpt(body: &str, max_chars: usize) -> String {
+    let stripped = strip_markdown(body);
+    if stripped.chars().count() > max_chars {
+        let mut s: String = stripped.chars().take(max_chars.saturating_sub(1)).collect();
         s.push('…');
         s
     } else {
-        trimmed.to_string()
+        stripped
     }
 }
 
@@ -632,6 +743,14 @@ mod tests {
     fn hotkey_and_excerpt_helpers() {
         assert_eq!(hotkey_keys("Ctrl+Alt+Space"), vec!["Ctrl", "Alt", "Space"]);
         assert_eq!(plain_excerpt("# 标题\n\n正文 **加粗** ![图](a.png)", 40), "标题 正文 加粗");
+        assert_eq!(
+            strip_markdown("## 要讲清楚的三件事\n1. **置顶吸附**：拖到边缘\n- [ ] 带上打印稿\n> 引用 [链接](https://x.y) `code`"),
+            "要讲清楚的三件事 置顶吸附：拖到边缘 带上打印稿 引用 链接 code"
+        );
+        assert_eq!(
+            strip_markdown("```\ncode\n```\n列表\n* 第一项\n2) 第二项"),
+            "列表 第一项 第二项"
+        );
         assert_eq!(word_count("你好 world"), 3);
     }
 }

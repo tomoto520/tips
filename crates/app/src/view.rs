@@ -4067,11 +4067,28 @@ impl AppView {
                 } else {
                     note.title.clone()
                 };
-                let summary = v3::plain_excerpt(&note.body, 80);
+                let stripped_body = v3::strip_markdown(&note.body);
                 let time_label = relative_time_label(&self.i18n, &note.updated_at, now);
                 let image_count = count_markdown_images(&note.body);
                 let task_count = count_markdown_tasks(&note.body);
                 let thumbnail = first_image_path(&note.body, &self.data_dir);
+                // `width` is the outer bounds (includes X11 shadow insets on Linux);
+                // the inner window bounds exclude those insets and match the page width.
+                let page_width = match window.inner_window_bounds() {
+                    gpui::WindowBounds::Windowed(bounds)
+                    | gpui::WindowBounds::Maximized(bounds)
+                    | gpui::WindowBounds::Fullscreen(bounds) => bounds.size.width.as_f32(),
+                };
+                let text_width = (page_width - 24.0 - 22.0)
+                    - if thumbnail.is_some() { 64.0 } else { 0.0 }
+                    - 2.0;
+                let summary = excerpt_to_two_lines(
+                    &stripped_body,
+                    &reading_font,
+                    excerpt_size,
+                    text_width.max(80.0),
+                    window,
+                );
                 let tag_label = self.i18n.t(tag.label_key());
 
                 let mut card = div()
@@ -5678,7 +5695,7 @@ impl AppView {
         let preview_size = self.font_size as f32;
         let preview = div()
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(10.0))
             .w_full()
             .mt(px(2.0))
@@ -5697,15 +5714,17 @@ impl AppView {
                     .font_family(reading_font_family(&self.font_family))
                     .text_size(px(preview_size))
                     .line_height(px(preview_size * 1.55))
-                    .text_color(v3::ink_2())
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink())
                     .child(preview_text),
             )
             .child(
                 div()
                     .flex_shrink_0()
+                    .mt(px(7.0))
                     .font_family(v3::mono_font())
                     .text_size(px(8.5))
-                    .line_height(px(12.75))
+                    .line_height(px(8.5 * 1.55))
                     .text_color(v3::ink_3())
                     .child(self.i18n.t("settings.preview.tag")),
             );
@@ -7434,6 +7453,78 @@ fn normalize_font_family(value: &str) -> Option<&'static str> {
 
 fn parse_font_family_setting(raw: Option<&str>) -> &'static str {
     raw.and_then(normalize_font_family).unwrap_or("default")
+}
+
+/// Truncate already-stripped text so it fits in at most two wrapped lines and
+/// ends with `…`. GPUI's `line_clamp` clips without an ellipsis, so the text is
+/// measured with the window text system and trimmed to fit.
+fn excerpt_to_two_lines(
+    text: &str,
+    font_family: &str,
+    font_size: f32,
+    wrap_width: f32,
+    window: &Window,
+) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let ts = window.text_system();
+    let font = gpui::Font {
+        family: font_family.to_string().into(),
+        ..Default::default()
+    };
+    let color = hsla(0., 0., 0., 1.);
+    let line_count = |candidate: &str| -> usize {
+        let run = gpui::TextRun {
+            len: candidate.len(),
+            font: font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        ts.shape_text(
+            candidate.to_string().into(),
+            px(font_size),
+            &[run],
+            Some(px(wrap_width)),
+            None,
+        )
+        .map(|lines| {
+            lines
+                .iter()
+                .map(|line| 1 + line.wrap_boundaries.len())
+                .sum()
+        })
+        .unwrap_or(usize::MAX)
+    };
+    if line_count(text) <= 2 {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 0usize;
+    let mut hi = chars.len();
+    let mut best = 0usize;
+    while lo <= hi {
+        let mid = (lo + hi) / 2;
+        let mut candidate: String = chars[..mid].iter().collect();
+        let trimmed_len = candidate.trim_end().len();
+        candidate.truncate(trimmed_len);
+        candidate.push('…');
+        if line_count(&candidate) <= 2 {
+            best = mid;
+            lo = mid + 1;
+        } else if mid == 0 {
+            break;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let mut out: String = chars[..best].iter().collect();
+    let trimmed_len = out.trim_end().len();
+    out.truncate(trimmed_len);
+    out.push('…');
+    out
 }
 
 fn reading_font_family(family: &str) -> &'static str {
