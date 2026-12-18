@@ -12,9 +12,10 @@ use gpui::prelude::FluentBuilder as _;
 #[cfg(feature = "gpui-component-ui")]
 use gpui::AppContext as _;
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, FontWeight, ImageSource, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, Window, div, hsla, point, px,
+    AnyElement, Bounds, ClickEvent, Context, CursorStyle, FontWeight, ImageSource,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
+    ResizeEdge, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, Window,
+    div, hsla, point, px, relative, rems,
 };
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use tips_core::db::{Database, Note, Todo};
@@ -23,6 +24,7 @@ use tips_core::snap::{Rect, snap_rect};
 
 use crate::autostart;
 use crate::backup;
+use crate::debug_terminal;
 use crate::hotkey::HotkeyRegistration;
 use crate::images::{append_image_markdown, cleanup_orphan_images, import_image_file};
 use crate::instance_ipc::{InstanceServer, IpcCommand};
@@ -42,10 +44,20 @@ use gpui_component::{
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     scroll::ScrollableElement as _,
+    slider::{Slider, SliderEvent, SliderState, SliderValue},
     text::TextView,
 };
 
 const AUTOSAVE_DELAY_MS: u64 = 450;
+const MIN_OPACITY_PERCENT: u32 = 60;
+const DEFAULT_OPACITY_PERCENT: u32 = 100;
+const OPACITY_STEP_PERCENT: u32 = 5;
+const DEFAULT_FONT_SIZE: u32 = 14;
+const FONT_SIZE_OPTIONS: [u32; 4] = [12, 14, 16, 18];
+const WIDE_LAYOUT_MIN_WIDTH: f32 = 640.0;
+const MIN_WINDOW_WIDTH: f64 = 360.0;
+const MIN_WINDOW_HEIGHT: f64 = 480.0;
+const DEBUG_TERMINAL_LINES: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -99,6 +111,12 @@ pub struct AppView {
     snap_armed_at: Instant,
     snapping: bool,
     chrome_retries: u8,
+    debug_terminal_enabled: bool,
+    debug_terminal_forced: bool,
+    opacity_percent: u32,
+    font_size: u32,
+    #[cfg(feature = "gpui-component-ui")]
+    opacity_slider: gpui::Entity<SliderState>,
     #[cfg(feature = "gpui-component-ui")]
     title_input: gpui::Entity<InputState>,
     #[cfg(feature = "gpui-component-ui")]
@@ -133,6 +151,7 @@ impl AppView {
         peer_bounds: Option<Rect>,
         snap_threshold: f64,
         requested_origin: (f64, f64),
+        debug_terminal_forced: bool,
         keep_tasks: Vec<Task<()>>,
     ) -> Self {
         // Apply borderless + always-on-top chrome through raw-window-handle.
@@ -169,6 +188,29 @@ impl AppView {
         report.snap.threshold_px = snap_threshold;
         report.snap.peer_bounds = peer_bounds.map(|r| [r.x, r.y, r.w, r.h]);
         report.theme = initial_theme.clone();
+        let opacity_percent = parse_opacity_setting(
+            db.get_setting("opacity").ok().flatten().as_deref(),
+        );
+        let font_size =
+            parse_font_size_setting(db.get_setting("font_size").ok().flatten().as_deref());
+        let debug_terminal_enabled = parse_bool_setting(
+            db.get_setting("debug_terminal").ok().flatten().as_deref(),
+        );
+        window.set_rem_size(px(font_rem_size(font_size)));
+        #[cfg(feature = "gpui-component-ui")]
+        apply_component_font_size(font_size, cx);
+        report.ui.opacity_percent = opacity_percent;
+        report.ui.font_size = font_size;
+        report.ui.font_rem_size = font_rem_size(font_size) as u32;
+        report.ui.debug_terminal_enabled = debug_terminal_enabled;
+        report.ui.debug_terminal_visible =
+            debug_terminal_visible(debug_terminal_enabled, debug_terminal_forced);
+        report.ui.debug_terminal_forced = debug_terminal_forced;
+        report.ui.layout_mode = layout_mode_for_width(window.bounds().size.width.as_f32())
+            .to_string();
+        report.ui.window_resizable = true;
+        report.ui.min_window_width = MIN_WINDOW_WIDTH;
+        report.ui.min_window_height = MIN_WINDOW_HEIGHT;
         let backup_on_startup = report.backup.on_startup;
         let backup_daily = report.backup.daily;
         let autostart_enabled = autostart::is_enabled();
@@ -214,6 +256,15 @@ impl AppView {
             todos.len(),
             selected_note_id
         );
+
+        #[cfg(feature = "gpui-component-ui")]
+        let opacity_slider = cx.new(|_| {
+            SliderState::new()
+                .min(MIN_OPACITY_PERCENT as f32)
+                .max(100.0)
+                .step(OPACITY_STEP_PERCENT as f32)
+                .default_value(opacity_percent as f32)
+        });
 
         #[cfg(feature = "gpui-component-ui")]
         let (title_input, editor, todo_input, hotkey_input, image_path_input, image_alt_input) = {
@@ -262,6 +313,16 @@ impl AppView {
 
         #[cfg(feature = "gpui-component-ui")]
         {
+            subscriptions.push(cx.subscribe(
+                &opacity_slider,
+                |this, _slider, event: &SliderEvent, cx| match event {
+                    SliderEvent::Change(SliderValue::Single(value))
+                    | SliderEvent::Release(SliderValue::Single(value)) => {
+                        this.set_opacity_percent(*value as u32, cx);
+                    }
+                    _ => {}
+                },
+            ));
             subscriptions.push(cx.subscribe_in(
                 &title_input,
                 window,
@@ -530,6 +591,12 @@ impl AppView {
             snap_armed_at: Instant::now() + Duration::from_millis(1200),
             snapping: false,
             chrome_retries: 0,
+            debug_terminal_enabled,
+            debug_terminal_forced,
+            opacity_percent,
+            font_size,
+            #[cfg(feature = "gpui-component-ui")]
+            opacity_slider,
             #[cfg(feature = "gpui-component-ui")]
             title_input,
             #[cfg(feature = "gpui-component-ui")]
@@ -761,6 +828,89 @@ impl AppView {
         self.report.theme = theme.to_string();
         self.report.write(self.report_path.as_deref());
         log::info!("theme switched to {theme}");
+        cx.notify();
+    }
+
+    fn debug_terminal_visible(&self) -> bool {
+        debug_terminal_visible(self.debug_terminal_enabled, self.debug_terminal_forced)
+    }
+
+    fn set_debug_terminal(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.debug_terminal_enabled == enabled {
+            return;
+        }
+        self.debug_terminal_enabled = enabled;
+        if let Err(err) = self
+            .db
+            .set_setting("debug_terminal", if enabled { "1" } else { "0" })
+        {
+            self.record_error("save debug terminal", err, cx);
+        }
+        self.report.ui.debug_terminal_enabled = enabled;
+        self.report.ui.debug_terminal_visible =
+            debug_terminal_visible(enabled, self.debug_terminal_forced);
+        self.report.write(self.report_path.as_deref());
+        log::info!(
+            "debug terminal {}",
+            if enabled { "enabled" } else { "disabled" }
+        );
+        cx.notify();
+    }
+
+    fn set_opacity_percent(&mut self, value: u32, cx: &mut Context<Self>) {
+        let next = normalize_opacity(value);
+        if self.opacity_percent == next {
+            return;
+        }
+        self.opacity_percent = next;
+        if let Err(err) = self.db.set_setting("opacity", &next.to_string()) {
+            self.record_error("save opacity", err, cx);
+        }
+        self.report.ui.opacity_percent = next;
+        self.report.write(self.report_path.as_deref());
+        log::info!("window opacity set to {next}%");
+        cx.notify();
+    }
+
+    fn set_font_size(&mut self, value: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let next = normalize_font_size(value);
+        if self.font_size == next {
+            return;
+        }
+        self.font_size = next;
+        if let Err(err) = self.db.set_setting("font_size", &next.to_string()) {
+            self.record_error("save font size", err, cx);
+        }
+        window.set_rem_size(px(font_rem_size(next)));
+        #[cfg(feature = "gpui-component-ui")]
+        apply_component_font_size(next, cx);
+        self.report.ui.font_size = next;
+        self.report.ui.font_rem_size = font_rem_size(next) as u32;
+        self.report.write(self.report_path.as_deref());
+        log::info!("font size set to {next}px (rem {}px)", font_rem_size(next));
+        cx.notify();
+    }
+
+    fn begin_window_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.report.ui.drag_events += 1;
+        self.report.write(self.report_path.as_deref());
+        log::info!("window drag started");
+        window.start_window_move();
+        cx.notify();
+    }
+
+    fn begin_window_resize(
+        &mut self,
+        edge: ResizeEdge,
+        label: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.report.ui.resize_events += 1;
+        self.report.ui.last_resize_edge = Some(label.to_string());
+        self.report.write(self.report_path.as_deref());
+        log::info!("window resize started: edge={label}");
+        window.start_window_resize(edge);
         cx.notify();
     }
 
@@ -1455,17 +1605,30 @@ impl AppView {
     // --- Component UI rendering ---------------------------------------------
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_component(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_component(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        window.set_rem_size(px(font_rem_size(self.font_size)));
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
         let border = cx.theme().border;
+        let width = window.bounds().size.width.as_f32();
+        let layout_mode = layout_mode_for_width(width);
+        if self.report.ui.layout_mode != layout_mode {
+            self.report.ui.layout_mode = layout_mode.to_string();
+            self.report.write(self.report_path.as_deref());
+        }
 
         let content = match self.tab {
-            Tab::Notes => self.render_notes(cx),
+            Tab::Notes => self.render_notes(width, cx),
             Tab::Todos => self.render_todos(cx),
-            Tab::Settings => self.render_settings(_window, cx),
+            Tab::Settings => self.render_settings(window, cx),
         };
 
+        let opacity = self.opacity_percent as f32 / 100.0;
+        let font_family = if cfg!(target_os = "linux") {
+            "Noto Sans CJK SC"
+        } else {
+            ".SystemUIFont"
+        };
         let mut root = div()
             .relative()
             .size_full()
@@ -1473,6 +1636,8 @@ impl AppView {
             .flex_col()
             .bg(background)
             .text_color(foreground)
+            .font_family(font_family)
+            .opacity(opacity)
             .border_1()
             .border_color(border)
             .child(self.render_header(cx))
@@ -1487,6 +1652,10 @@ impl AppView {
                     .child(content),
             );
 
+        if self.debug_terminal_visible() {
+            root = root.child(self.render_debug_terminal(cx));
+        }
+        root = root.child(self.render_resize_handles(cx));
         if self.image_dialog_open {
             root = root.child(self.render_image_dialog(cx));
         }
@@ -1499,6 +1668,7 @@ impl AppView {
         let border = cx.theme().border;
         let primary = cx.theme().primary;
         let primary_foreground = cx.theme().primary_foreground;
+        let muted_foreground = cx.theme().muted_foreground;
         let next_locale = match self.i18n.locale() {
             Locale::ZhCn => Locale::En,
             Locale::En => Locale::ZhCn,
@@ -1510,7 +1680,7 @@ impl AppView {
         let app_name = self.i18n.t("app.name");
 
         div()
-            .h(px(46.))
+            .h(px(44.))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -1521,20 +1691,31 @@ impl AppView {
             .border_color(border)
             .child(
                 div()
+                    .id("titlebar-drag")
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
                     .flex()
                     .items_center()
                     .gap_2()
+                    .cursor(CursorStyle::OpenHand)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                            this.begin_window_drag(window, cx)
+                        }),
+                    )
                     .child(
                         div()
-                            .w(px(24.))
-                            .h(px(24.))
+                            .w(px(22.))
+                            .h(px(22.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded_md()
                             .bg(primary)
                             .text_color(primary_foreground)
-                            .text_sm()
+                            .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .child("T"),
                     )
@@ -1542,17 +1723,30 @@ impl AppView {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(rems(1.2))
                             .child(app_name),
                     ),
             )
             .child(
-                Button::new("header-lang-toggle")
-                    .label(switch_label)
-                    .ghost()
-                    .compact()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.set_locale(next_locale, window, cx);
-                    })),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted_foreground)
+                            .child("⋮⋮"),
+                    )
+                    .child(
+                        Button::new("header-lang-toggle")
+                            .label(switch_label)
+                            .ghost()
+                            .compact()
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.set_locale(next_locale, window, cx);
+                            })),
+                    ),
             )
             .into_any_element()
     }
@@ -1605,13 +1799,14 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_notes(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_notes(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let background = cx.theme().background;
         let border = cx.theme().border;
         let muted_foreground = cx.theme().muted_foreground;
         let list_hover = cx.theme().list_hover;
         let list_active = cx.theme().list_active;
         let list_active_border = cx.theme().list_active_border;
+        let wide = width >= WIDE_LAYOUT_MIN_WIDTH;
 
         let count_label = self
             .i18n
@@ -1628,22 +1823,27 @@ impl AppView {
             .flex()
             .items_center()
             .justify_between()
+            .gap_2()
             .flex_shrink_0()
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_baseline()
                     .gap_2()
+                    .min_w(px(0.))
                     .child(
                         div()
-                            .text_sm()
+                            .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(rems(1.25))
+                            .truncate()
                             .child(heading),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(muted_foreground)
+                            .line_height(rems(1.35))
                             .child(count_label),
                     ),
             )
@@ -1659,17 +1859,30 @@ impl AppView {
 
         let mut list = div()
             .id("mvp-notes-list")
-            .h(px(156.))
-            .flex_shrink_0()
             .flex()
             .flex_col()
             .gap_1()
-            .overflow_y_scrollbar();
+            .min_h(px(0.))
+            .overflow_y_scrollbar()
+            .when(wide, |el| {
+                el.w(px(220.))
+                    .h_full()
+                    .flex_shrink_0()
+                    .pr_1()
+            })
+            .when(!wide, |el| {
+                el.w_full()
+                    .h(relative(0.42))
+                    .min_h(px(132.))
+                    .max_h(px(280.))
+                    .flex_shrink_0()
+            });
         if notes.is_empty() {
             list = list.child(
                 div()
                     .p_3()
                     .text_sm()
+                    .line_height(rems(1.45))
                     .text_color(muted_foreground)
                     .child(empty_label.clone()),
             );
@@ -1703,6 +1916,7 @@ impl AppView {
                 .child(
                     div()
                         .text_sm()
+                        .line_height(rems(1.3))
                         .font_weight(if is_selected {
                             FontWeight::SEMIBOLD
                         } else {
@@ -1718,6 +1932,7 @@ impl AppView {
                 card = card.child(
                     div()
                         .text_xs()
+                        .line_height(rems(1.35))
                         .text_color(muted_foreground)
                         .truncate()
                         .child(summary),
@@ -1731,6 +1946,7 @@ impl AppView {
         } else {
             div()
                 .flex_1()
+                .min_w(px(0.))
                 .min_h(px(0.))
                 .flex()
                 .flex_col()
@@ -1740,6 +1956,7 @@ impl AppView {
                 .child(
                     div()
                         .text_sm()
+                        .line_height(rems(1.45))
                         .text_color(muted_foreground)
                         .child(empty_label.clone()),
                 )
@@ -1755,16 +1972,28 @@ impl AppView {
                 .into_any_element()
         };
 
-        div()
+        let mut page = div()
             .flex_1()
             .min_h(px(0.))
             .flex()
             .flex_col()
             .gap_2()
-            .child(top)
-            .child(list)
-            .child(editor_area)
-            .into_any_element()
+            .child(top);
+        if wide {
+            page = page.child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_row()
+                    .gap_3()
+                    .child(list)
+                    .child(editor_area),
+            );
+        } else {
+            page = page.child(list).child(editor_area);
+        }
+        page.into_any_element()
     }
 
     #[cfg(feature = "gpui-component-ui")]
@@ -1780,7 +2009,7 @@ impl AppView {
         let image_label = self.i18n.t("notes.insert_image");
         let delete_label = self.i18n.t("notes.delete");
         let save_status = if let Some(err) = &self.save_error {
-            truncate(err, 32)
+            truncate(err, 28)
         } else if self.dirty {
             self.i18n.t("notes.saving")
         } else {
@@ -1792,17 +2021,39 @@ impl AppView {
             muted_foreground
         };
 
+        let title_row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(Input::new(&self.title_input).w_full()),
+            )
+            .child(
+                Button::new("note-delete")
+                    .label(delete_label)
+                    .compact()
+                    .ghost()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.delete_selected_note(window, cx)
+                    })),
+            );
+
         let toolbar = div()
             .flex()
             .items_center()
             .justify_between()
-            .gap_1()
+            .gap_2()
             .flex_shrink_0()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
+                    .min_w(px(0.))
                     .child(
                         Button::new("note-mode-edit")
                             .label(edit_label)
@@ -1841,35 +2092,22 @@ impl AppView {
             )
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(status_color)
-                            .truncate()
-                            .child(save_status),
-                    )
-                    .child(
-                        Button::new("note-delete")
-                            .label(delete_label)
-                            .compact()
-                            .ghost()
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.delete_selected_note(window, cx)
-                                },
-                            )),
-                    ),
+                    .text_xs()
+                    .text_color(status_color)
+                    .line_height(rems(1.35))
+                    .truncate()
+                    .child(save_status),
             );
 
         let body = match mode {
             NoteMode::Edit => div()
                 .flex_1()
                 .min_h(px(0.))
+                .min_w(px(0.))
                 .overflow_hidden()
-                .child(Textarea::new(&self.editor).w_full().h(px(268.)))
+                .flex()
+                .flex_col()
+                .child(Textarea::new(&self.editor).w_full().h_full())
                 .into_any_element(),
             NoteMode::Preview => {
                 let markdown = self.editor.read(cx).value().to_string();
@@ -1894,6 +2132,7 @@ impl AppView {
                     .id("mvp-note-preview-scroll")
                     .flex_1()
                     .min_h(px(0.))
+                    .min_w(px(0.))
                     .overflow_y_scrollbar()
                     .p_3()
                     .rounded_lg()
@@ -1912,10 +2151,11 @@ impl AppView {
         div()
             .flex_1()
             .min_h(px(0.))
+            .min_w(px(0.))
             .flex()
             .flex_col()
             .gap_2()
-            .child(Input::new(&self.title_input).w_full())
+            .child(title_row)
             .child(toolbar)
             .child(body)
             .into_any_element()
@@ -1941,19 +2181,21 @@ impl AppView {
 
         let top = div()
             .flex()
-            .items_center()
+            .items_baseline()
             .justify_between()
             .flex_shrink_0()
             .child(
                 div()
-                    .text_sm()
+                    .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .line_height(rems(1.25))
                     .child(heading),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(muted_foreground)
+                    .line_height(rems(1.35))
                     .child(count_label),
             );
 
@@ -1993,6 +2235,7 @@ impl AppView {
                     .justify_center()
                     .pt_4()
                     .text_sm()
+                    .line_height(rems(1.45))
                     .text_color(muted_foreground)
                     .child(empty_label),
             );
@@ -2027,6 +2270,7 @@ impl AppView {
                             .flex_1()
                             .min_w(px(0.))
                             .text_sm()
+                            .line_height(rems(1.4))
                             .truncate()
                             .text_color(if completed {
                                 muted_foreground
@@ -2072,16 +2316,26 @@ impl AppView {
         let hotkey_binding = self.hotkey_binding.clone();
         let hotkey_error = self.hotkey_error.clone();
         let hotkey_saved = self.hotkey_saved_notice;
+        let font_size = self.font_size;
+        let opacity_percent = self.opacity_percent;
+        let debug_enabled = self.debug_terminal_enabled;
+        let debug_forced = self.debug_terminal_forced;
 
+        let appearance_label = self.i18n.t("settings.appearance");
         let language_label = self.i18n.t("settings.language");
         let theme_label = self.i18n.t("settings.theme");
+        let font_label = self.i18n.t("settings.font_size");
+        let opacity_label = self.i18n.t("settings.opacity");
+        let general_label = self.i18n.t("settings.general");
+        let debug_label = self.i18n.t("settings.debug_terminal");
+        let debug_hint = self.i18n.t("settings.debug_terminal.hint");
+        let debug_cli_hint = self.i18n.t("settings.debug_terminal.cli_hint");
+        let autostart_label = self.i18n.t("settings.autostart");
         let hotkey_label = self.i18n.t("settings.hotkey");
         let apply_label = self.i18n.t("settings.hotkey.apply");
         let hotkey_hint = self
             .i18n
             .tf("settings.hotkey.hint", &[("binding", &hotkey_binding)]);
-        let startup_label = self.i18n.t("settings.startup");
-        let autostart_label = self.i18n.t("settings.autostart");
         let data_label = self.i18n.t("settings.data");
         let backup_label = self.i18n.t("settings.backup");
         let export_label = self.i18n.t("settings.export");
@@ -2094,38 +2348,54 @@ impl AppView {
         let data_notice = self.data_notice.clone();
         let data_error = self.data_error.clone();
 
-        let language_card = div()
+        let card = || {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(border)
+                .bg(background)
+                .shadow_xs()
+        };
+        let card_title = |label: String| {
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .line_height(rems(1.3))
+                .child(label)
+        };
+        let row_label = |label: String| {
+            div()
+                .text_xs()
+                .text_color(muted_foreground)
+                .line_height(rems(1.35))
+                .child(label)
+        };
+
+        let light_active = theme_name == "light";
+        let lang_row = div()
             .flex()
-            .flex_col()
+            .items_center()
+            .justify_between()
             .gap_2()
-            .p_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(border)
-            .bg(background)
-            .shadow_xs()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(language_label),
-            )
+            .child(row_label(language_label))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
                     .child(
                         Button::new("settings-lang-zh")
                             .label(self.i18n.t("lang.zh"))
                             .compact()
                             .when(locale == Locale::ZhCn, |button| button.primary())
                             .when(locale != Locale::ZhCn, |button| button.ghost())
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.set_locale(Locale::ZhCn, window, cx)
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.set_locale(Locale::ZhCn, window, cx)
+                            })),
                     )
                     .child(
                         Button::new("settings-lang-en")
@@ -2133,36 +2403,22 @@ impl AppView {
                             .compact()
                             .when(locale == Locale::En, |button| button.primary())
                             .when(locale != Locale::En, |button| button.ghost())
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.set_locale(Locale::En, window, cx)
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.set_locale(Locale::En, window, cx)
+                            })),
                     ),
             );
-
-        let light_active = theme_name == "light";
-        let theme_card = div()
+        let theme_row = div()
             .flex()
-            .flex_col()
+            .items_center()
+            .justify_between()
             .gap_2()
-            .p_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(border)
-            .bg(background)
-            .shadow_xs()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(theme_label),
-            )
+            .child(row_label(theme_label))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
                     .child(
                         Button::new("settings-theme-light")
                             .label(self.i18n.t("theme.light"))
@@ -2185,22 +2441,137 @@ impl AppView {
                     ),
             );
 
-        let mut hotkey_card = div()
+        let mut font_row = div().flex().items_center().gap_1();
+        for option in FONT_SIZE_OPTIONS {
+            let name = match option {
+                12 => self.i18n.t("settings.font.small"),
+                14 => self.i18n.t("settings.font.medium"),
+                16 => self.i18n.t("settings.font.large"),
+                _ => self.i18n.t("settings.font.xlarge"),
+            };
+            let active = option == font_size;
+            font_row = font_row.child(
+                Button::new(SharedString::from(format!("settings-font-{option}")))
+                    .label(format!("{name} {option}"))
+                    .compact()
+                    .when(active, |button| button.primary())
+                    .when(!active, |button| button.ghost())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.set_font_size(option, window, cx)
+                    })),
+            );
+        }
+        let font_block = div()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(border)
-            .bg(background)
-            .shadow_xs()
+            .gap_1()
+            .child(row_label(font_label))
+            .child(font_row);
+
+        let opacity_block = div()
+            .flex()
+            .flex_col()
+            .gap_1()
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(hotkey_label),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(row_label(opacity_label))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(rems(1.35))
+                            .child(format!("{opacity_percent}%")),
+                    ),
             )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted_foreground)
+                            .child("60%"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(Slider::new(&self.opacity_slider).w_full()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted_foreground)
+                            .child("100%"),
+                    ),
+            );
+
+        let appearance_card = card()
+            .child(card_title(appearance_label))
+            .child(lang_row)
+            .child(theme_row)
+            .child(font_block)
+            .child(opacity_block);
+
+        let mut general_card = card()
+            .child(card_title(general_label))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Checkbox::new("settings-debug-terminal")
+                            .checked(debug_enabled)
+                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                this.set_debug_terminal(*checked, cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .line_height(rems(1.4))
+                            .child(debug_label),
+                    ),
+            )
+            .child(row_label(debug_hint));
+        if debug_forced {
+            general_card = general_card.child(
+                div()
+                    .text_xs()
+                    .text_color(primary)
+                    .line_height(rems(1.35))
+                    .child(debug_cli_hint),
+            );
+        }
+        general_card = general_card.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Checkbox::new("settings-autostart")
+                        .checked(autostart_enabled)
+                        .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                            this.set_autostart(*checked, cx)
+                        })),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .line_height(rems(1.4))
+                        .child(autostart_label),
+                ),
+        );
+
+        let mut hotkey_card = card()
+            .child(card_title(hotkey_label))
             .child(
                 div()
                     .flex()
@@ -2217,24 +2588,18 @@ impl AppView {
                             .label(apply_label)
                             .primary()
                             .compact()
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.apply_hotkey_from_input(window, cx)
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.apply_hotkey_from_input(window, cx)
+                            })),
                     ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted_foreground)
-                    .child(hotkey_hint),
-            );
+            .child(row_label(hotkey_hint));
         if let Some(err) = hotkey_error {
             hotkey_card = hotkey_card.child(
                 div()
                     .text_xs()
                     .text_color(danger)
+                    .line_height(rems(1.35))
                     .child(self.i18n.tf("settings.hotkey.error", &[("error", &err)])),
             );
         } else if hotkey_saved {
@@ -2242,59 +2607,13 @@ impl AppView {
                 div()
                     .text_xs()
                     .text_color(primary)
+                    .line_height(rems(1.35))
                     .child(self.i18n.t("settings.hotkey.saved")),
             );
         }
 
-        let startup_card = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(border)
-            .bg(background)
-            .shadow_xs()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(startup_label),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Checkbox::new("settings-autostart")
-                            .checked(autostart_enabled)
-                            .on_click(cx.listener(
-                                |this, checked: &bool, _window, cx| {
-                                    this.set_autostart(*checked, cx)
-                                },
-                            )),
-                    )
-                    .child(div().text_sm().child(autostart_label)),
-            );
-
-        let mut data_card = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(border)
-            .bg(background)
-            .shadow_xs()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(data_label),
-            )
+        let mut data_card = card()
+            .child(card_title(data_label))
             .child(
                 div()
                     .flex()
@@ -2329,11 +2648,9 @@ impl AppView {
                             .label(restore_label)
                             .secondary()
                             .compact()
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.run_restore(window, cx)
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.run_restore(window, cx)
+                            })),
                     ),
             )
             .child(
@@ -2350,7 +2667,12 @@ impl AppView {
                                 },
                             )),
                     )
-                    .child(div().text_sm().child(backup_startup_label)),
+                    .child(
+                        div()
+                            .text_sm()
+                            .line_height(rems(1.4))
+                            .child(backup_startup_label),
+                    ),
             )
             .child(
                 div()
@@ -2366,13 +2688,19 @@ impl AppView {
                                 },
                             )),
                     )
-                    .child(div().text_sm().child(backup_daily_label)),
+                    .child(
+                        div()
+                            .text_sm()
+                            .line_height(rems(1.4))
+                            .child(backup_daily_label),
+                    ),
             );
         if let Some(notice) = data_notice {
             data_card = data_card.child(
                 div()
                     .text_xs()
                     .text_color(primary)
+                    .line_height(rems(1.35))
                     .child(notice),
             );
         }
@@ -2381,6 +2709,7 @@ impl AppView {
                 div()
                     .text_xs()
                     .text_color(danger)
+                    .line_height(rems(1.35))
                     .child(err),
             );
         }
@@ -2393,11 +2722,232 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(language_card)
-            .child(theme_card)
+            .child(appearance_card)
+            .child(general_card)
             .child(hotkey_card)
-            .child(startup_card)
             .child(data_card)
+            .into_any_element()
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn render_debug_terminal(&mut self, _cx: &mut Context<Self>) -> AnyElement {
+        let title = self.i18n.t("debug_terminal.title");
+        let empty = self.i18n.t("debug_terminal.empty");
+        let lines = debug_terminal::recent_lines(DEBUG_TERMINAL_LINES);
+        let term_bg = gpui::rgb(0x0b1220);
+        let term_fg = gpui::rgb(0xe2e8f0);
+        let term_muted = gpui::rgb(0x94a3b8);
+        let term_border = gpui::rgb(0x1e293b);
+
+        let mut log_col = div()
+            .id("debug-terminal-log")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .py_1()
+            .font_family("DejaVu Sans Mono")
+            .text_xs()
+            .text_color(term_fg);
+        if lines.is_empty() {
+            log_col = log_col.child(
+                div()
+                    .text_color(term_muted)
+                    .line_height(rems(1.35))
+                    .child(empty),
+            );
+        }
+        for line in lines {
+            log_col = log_col.child(
+                div()
+                    .line_height(rems(1.35))
+                    .truncate()
+                    .child(line),
+            );
+        }
+
+        div()
+            .id("debug-terminal")
+            .flex_shrink_0()
+            .h(px(166.))
+            .w_full()
+            .flex()
+            .flex_col()
+            .bg(term_bg)
+            .border_t_1()
+            .border_color(term_border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(term_border)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(term_fg)
+                            .line_height(rems(1.25))
+                            .child(format!("● {title}")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(term_muted)
+                            .line_height(rems(1.25))
+                            .child("in-app log"),
+                    ),
+            )
+            .child(log_col)
+            .into_any_element()
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn resize_handle(
+        &self,
+        id: &'static str,
+        edge: ResizeEdge,
+        cursor: CursorStyle,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .occlude()
+            .cursor(cursor)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    this.begin_window_resize(edge, label, window, cx)
+                }),
+            )
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn render_resize_handles(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(
+                self.resize_handle(
+                    "resize-top",
+                    ResizeEdge::Top,
+                    CursorStyle::ResizeUp,
+                    "top",
+                    cx,
+                )
+                .absolute()
+                .top_0()
+                .left(px(10.))
+                .right(px(10.))
+                .h(px(5.)),
+            )
+            .child(
+                self.resize_handle(
+                    "resize-bottom",
+                    ResizeEdge::Bottom,
+                    CursorStyle::ResizeDown,
+                    "bottom",
+                    cx,
+                )
+                .absolute()
+                .bottom_0()
+                .left(px(10.))
+                .right(px(10.))
+                .h(px(5.)),
+            )
+            .child(
+                self.resize_handle(
+                    "resize-left",
+                    ResizeEdge::Left,
+                    CursorStyle::ResizeLeft,
+                    "left",
+                    cx,
+                )
+                .absolute()
+                .left_0()
+                .top(px(10.))
+                .bottom(px(10.))
+                .w(px(5.)),
+            )
+            .child(
+                self.resize_handle(
+                    "resize-right",
+                    ResizeEdge::Right,
+                    CursorStyle::ResizeRight,
+                    "right",
+                    cx,
+                )
+                .absolute()
+                .right_0()
+                .top(px(10.))
+                .bottom(px(10.))
+                .w(px(5.)),
+            )
+            .child(
+                self.resize_handle(
+                    "resize-top-left",
+                    ResizeEdge::TopLeft,
+                    CursorStyle::ResizeUpLeftDownRight,
+                    "top-left",
+                    cx,
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(10.))
+                .h(px(10.)),
+            )
+            .child(
+                self.resize_handle(
+                    "resize-top-right",
+                    ResizeEdge::TopRight,
+                    CursorStyle::ResizeUpRightDownLeft,
+                    "top-right",
+                    cx,
+                )
+                .absolute()
+                .top_0()
+                .right_0()
+                .w(px(10.))
+                .h(px(10.)),
+            )
+            .child(
+                self.resize_handle(
+                    "resize-bottom-left",
+                    ResizeEdge::BottomLeft,
+                    CursorStyle::ResizeUpRightDownLeft,
+                    "bottom-left",
+                    cx,
+                )
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .w(px(10.))
+                .h(px(10.)),
+            )
+            .child(
+                self.resize_handle(
+                    "resize-bottom-right",
+                    ResizeEdge::BottomRight,
+                    CursorStyle::ResizeUpLeftDownRight,
+                    "bottom-right",
+                    cx,
+                )
+                .absolute()
+                .bottom_0()
+                .right_0()
+                .w(px(10.))
+                .h(px(10.)),
+            )
             .into_any_element()
     }
 
@@ -2548,12 +3098,14 @@ impl AppView {
         let notes = self.notes.clone();
         let todos = self.todos.clone();
 
+        let opacity = self.opacity_percent as f32 / 100.0;
         let mut root = div()
             .size_full()
             .flex()
             .flex_col()
             .bg(background)
             .text_color(foreground)
+            .opacity(opacity)
             .border_1()
             .border_color(border)
             .font_family(if cfg!(target_os = "linux") {
@@ -2733,6 +3285,7 @@ impl Render for AppView {
         }
         #[cfg(not(feature = "gpui-component-ui"))]
         {
+            window.set_rem_size(px(font_rem_size(self.font_size)));
             self.render_fallback(window, cx)
         }
     }
@@ -2764,6 +3317,73 @@ fn apply_component_theme(theme: &str, cx: &mut gpui::App) {
 
 #[cfg(not(feature = "gpui-component-ui"))]
 fn apply_component_theme(_theme: &str, _cx: &mut gpui::App) {}
+
+#[cfg(feature = "gpui-component-ui")]
+fn apply_component_font_size(font_size: u32, cx: &mut gpui::App) {
+    let base = px(font_rem_size(font_size));
+    let mono = px(font_size as f32);
+    Theme::update(cx, |theme| {
+        theme.font_size = base;
+        theme.mono_font_size = mono;
+        if cfg!(target_os = "linux") {
+            theme.font_family = "Noto Sans CJK SC".into();
+            theme.mono_font_family = "DejaVu Sans Mono".into();
+        }
+    });
+}
+
+#[cfg(not(feature = "gpui-component-ui"))]
+fn apply_component_font_size(_font_size: u32, _cx: &mut gpui::App) {}
+
+fn normalize_opacity(value: u32) -> u32 {
+    let clamped = value.clamp(MIN_OPACITY_PERCENT, 100);
+    let snapped = ((clamped + OPACITY_STEP_PERCENT / 2) / OPACITY_STEP_PERCENT)
+        * OPACITY_STEP_PERCENT;
+    snapped.clamp(MIN_OPACITY_PERCENT, 100)
+}
+
+fn parse_opacity_setting(raw: Option<&str>) -> u32 {
+    raw.and_then(|value| value.trim().parse::<u32>().ok())
+        .map(normalize_opacity)
+        .unwrap_or(DEFAULT_OPACITY_PERCENT)
+}
+
+fn normalize_font_size(value: u32) -> u32 {
+    FONT_SIZE_OPTIONS
+        .iter()
+        .copied()
+        .min_by_key(|option| (*option as i32 - value as i32).abs())
+        .unwrap_or(DEFAULT_FONT_SIZE)
+}
+
+fn parse_font_size_setting(raw: Option<&str>) -> u32 {
+    raw.and_then(|value| value.trim().parse::<u32>().ok())
+        .map(normalize_font_size)
+        .unwrap_or(DEFAULT_FONT_SIZE)
+}
+
+fn parse_bool_setting(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(|value| value.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "on" | "yes")
+    )
+}
+
+fn font_rem_size(font_size: u32) -> f32 {
+    (font_size + 2) as f32
+}
+
+fn layout_mode_for_width(width: f32) -> &'static str {
+    if width >= WIDE_LAYOUT_MIN_WIDTH {
+        "wide"
+    } else {
+        "stacked"
+    }
+}
+
+fn debug_terminal_visible(enabled: bool, forced: bool) -> bool {
+    enabled || forced
+}
 
 fn note_summary(body: &str, max_chars: usize) -> String {
     let collapsed = body.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2813,4 +3433,41 @@ mod tests {
         assert_eq!(note_summary("   ", 10), "");
     }
 
+    #[test]
+    fn opacity_and_font_settings_are_normalized_and_parsed() {
+        assert_eq!(normalize_opacity(0), 60);
+        assert_eq!(normalize_opacity(62), 60);
+        assert_eq!(normalize_opacity(63), 65);
+        assert_eq!(normalize_opacity(75), 75);
+        assert_eq!(normalize_opacity(120), 100);
+        assert_eq!(parse_opacity_setting(None), 100);
+        assert_eq!(parse_opacity_setting(Some("70")), 70);
+        assert_eq!(parse_opacity_setting(Some("bad")), 100);
+
+        assert_eq!(normalize_font_size(11), 12);
+        assert_eq!(normalize_font_size(15), 14);
+        assert_eq!(normalize_font_size(17), 16);
+        assert_eq!(normalize_font_size(30), 18);
+        assert_eq!(parse_font_size_setting(None), 14);
+        assert_eq!(parse_font_size_setting(Some("16")), 16);
+        assert_eq!(parse_font_size_setting(Some("nope")), 14);
+        assert_eq!(font_rem_size(14), 16.0);
+        assert_eq!(font_rem_size(18), 20.0);
+    }
+
+    #[test]
+    fn debug_terminal_visibility_and_responsive_layout() {
+        assert!(!debug_terminal_visible(false, false));
+        assert!(debug_terminal_visible(true, false));
+        assert!(debug_terminal_visible(false, true));
+        assert!(debug_terminal_visible(true, true));
+        assert!(parse_bool_setting(Some("1")));
+        assert!(parse_bool_setting(Some(" true ")));
+        assert!(!parse_bool_setting(Some("0")));
+        assert!(!parse_bool_setting(None));
+
+        assert_eq!(layout_mode_for_width(380.0), "stacked");
+        assert_eq!(layout_mode_for_width(WIDE_LAYOUT_MIN_WIDTH), "wide");
+        assert_eq!(layout_mode_for_width(900.0), "wide");
+    }
 }

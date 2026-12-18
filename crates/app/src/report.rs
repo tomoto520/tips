@@ -97,6 +97,23 @@ pub struct InstanceReport {
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
+pub struct UiReport {
+    pub opacity_percent: u32,
+    pub font_size: u32,
+    pub font_rem_size: u32,
+    pub debug_terminal_enabled: bool,
+    pub debug_terminal_visible: bool,
+    pub debug_terminal_forced: bool,
+    pub layout_mode: String,
+    pub drag_events: u32,
+    pub resize_events: u32,
+    pub last_resize_edge: Option<String>,
+    pub window_resizable: bool,
+    pub min_window_width: f64,
+    pub min_window_height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct BackupReport {
     pub on_startup: bool,
     pub daily: bool,
@@ -162,6 +179,7 @@ pub struct Report {
     pub autostart: AutostartReport,
     pub instance: InstanceReport,
     pub backup: BackupReport,
+    pub ui: UiReport,
     pub snap: SnapReport,
     pub hotkey_events: Vec<HotkeyEvent>,
     pub tray_events: u32,

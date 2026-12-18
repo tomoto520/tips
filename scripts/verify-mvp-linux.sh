@@ -194,7 +194,7 @@ else
 fi
 
 # --- Notes: list selection + edit existing note ---------------------------
-click_rel 190 310   # third card (Welcome to Tips)
+click_rel 190 344   # third card (Welcome to Tips)
 sleep 0.5
 click_rel 190 500   # editor
 sleep 0.25
@@ -209,7 +209,7 @@ fi
 
 # After saving, the edited note moves up; select the MVP note again (third card)
 # and confirm routing by typing.
-click_rel 190 310   # third card (MVP Test Note)
+click_rel 190 344   # third card (MVP Test Note)
 sleep 0.5
 click_rel 190 500   # editor
 sleep 0.25
@@ -223,7 +223,7 @@ else
 fi
 
 # --- Markdown preview ------------------------------------------------------
-click_rel 105 402   # Preview
+click_rel 105 448   # Preview
 sleep 0.7
 shot "02-markdown-preview"
 if kill -0 "$APP_PID" 2>/dev/null; then
@@ -233,9 +233,9 @@ else
 fi
 
 # --- Image insert dialog ---------------------------------------------------
-click_rel 55 402    # Edit
+click_rel 55 448    # Edit
 sleep 0.3
-click_rel 185 402   # Insert image (rfd system picker -> fallback dialog in headless env)
+click_rel 174 448   # Insert image (rfd system picker -> fallback dialog in headless env)
 sleep 1.0
 shot "03-image-dialog"
 xdotool type --delay 10 "$TEST_IMG"
@@ -277,10 +277,10 @@ match = re.search(r'!\[[^\]]*\]\((images/[^)]+)\)', body)
 print(match.group(1) if match else "")
 PY
 )"
-click_rel 105 402   # Preview again to render the image
+click_rel 105 448   # Preview again to render the image
 sleep 0.7
 shot "04-preview-with-image"
-click_rel 55 402    # back to Edit
+click_rel 55 448    # back to Edit
 sleep 0.3
 
 # --- Todos -----------------------------------------------------------------
@@ -324,7 +324,7 @@ fi
 click_rel 285 96    # Settings tab
 sleep 0.5
 shot "06-settings"
-click_rel 163 183   # English
+click_rel 300 182   # English
 sleep 0.6
 LANG_SETTING="$(q "SELECT value FROM settings WHERE key='language'")"
 REPORT_LOCALE="$(jget "$REPORT" i18n.locale 2>/dev/null || echo '?')"
@@ -335,7 +335,7 @@ else
 fi
 shot "07-settings-en"
 
-click_rel 132 284   # Dark theme
+click_rel 296 224   # Dark theme
 sleep 0.7
 THEME_SETTING="$(q "SELECT value FROM settings WHERE key='theme'")"
 REPORT_THEME="$(jget "$REPORT" theme 2>/dev/null || echo '?')"
@@ -346,7 +346,7 @@ else
 fi
 shot "08-settings-dark"
 
-click_rel 165 387   # hotkey input
+click_rel 160 607   # hotkey input
 sleep 0.2
 xdotool key ctrl+a
 xdotool type --delay 15 "Ctrl+Alt+K"
@@ -375,7 +375,7 @@ shot "09-settings-hotkey"
 # --- Notes: delete selected note -------------------------------------------
 click_rel 85 96     # Notes tab (English labels)
 sleep 0.5
-click_rel 325 401   # Delete
+click_rel 329 408   # Delete
 sleep 0.7
 NOTE_REMAIN="$(q "SELECT count(*) FROM notes WHERE id=3")"
 NOTES_TOTAL="$(q "SELECT count(*) FROM notes")"
@@ -784,7 +784,7 @@ if wait_ready "$REPORT_UI_RESTORE"; then
   sleep 1.2
   click_rel 285 96   # Settings tab
   sleep 0.6
-  xdotool mousemove "$((WX + 190))" "$((WY + 560))" click --repeat 8 --delay 80 5 >/dev/null 2>&1 || true
+  xdotool mousemove "$((WX + 190))" "$((WY + 560))" click --repeat 10 --delay 80 5 >/dev/null 2>&1 || true
   sleep 0.6
   shot "13-settings-data"
   click_rel 126 554  # Restore latest backup
@@ -818,6 +818,238 @@ PY
   sleep 0.4
 else
   record "settings restore entry (UI button)" FAIL "app did not start; see $OUT/app-ui-restore.log"
+  kill "$APP_PID" 2>/dev/null || true
+  wait "$APP_PID" 2>/dev/null || true
+  APP_PID=""
+fi
+
+# --- UI polish: default no terminal, debug toggle, font, opacity, drag/resize
+UI_DIR="$OUT/ui-polish"
+mkdir -p "$UI_DIR"
+UI_REPORT="$UI_DIR/report.json"
+setsid "$BIN" \
+  --data-dir "$UI_DIR/data" \
+  --report "$UI_REPORT" \
+  --main-bounds 100,100,380,680 \
+  --no-tray --no-hotkey --no-single-instance \
+  > "$UI_DIR/app.log" 2>&1 < /dev/null &
+APP_PID=$!
+if wait_ready "$UI_REPORT"; then
+  sleep 2.0
+  shot "14-default-no-terminal"
+  UI_DEFAULT_OK="$(python3 - "$UI_REPORT" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+ui = d["ui"]
+ok = (
+    ui["opacity_percent"] == 100
+    and ui["font_size"] == 14
+    and ui["font_rem_size"] == 16
+    and ui["debug_terminal_enabled"] is False
+    and ui["debug_terminal_visible"] is False
+    and ui["debug_terminal_forced"] is False
+    and ui["layout_mode"] == "stacked"
+    and ui["window_resizable"] is True
+    and abs(ui["min_window_width"] - 360.0) < 0.1
+    and abs(ui["min_window_height"] - 480.0) < 0.1
+    and not d["errors"]
+)
+print("true" if ok else json.dumps(ui))
+PY
+)"
+  if [[ "$UI_DEFAULT_OK" == "true" ]]; then
+    record "default startup: no debug terminal (screenshot 14)" PASS "debug_terminal off/hidden by default; opacity=100 font=14 stacked layout, resizable min 360x480"
+  else
+    record "default startup: no debug terminal" FAIL "$UI_DEFAULT_OK"
+  fi
+
+  click_rel 292 95    # Settings tab (zh labels)
+  sleep 0.5
+  click_rel 56 438    # Show debug terminal checkbox
+  sleep 0.7
+  UI_TERM_ON="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
+import json, sqlite3, sys
+d = json.load(open(sys.argv[1])); ui = d["ui"]
+con = sqlite3.connect(sys.argv[2])
+row = con.execute("SELECT value FROM settings WHERE key='debug_terminal'").fetchone()
+print("true" if ui["debug_terminal_enabled"] is True and ui["debug_terminal_visible"] is True and row and row[0] == "1" else "ui=%s db=%s" % (ui, row))
+PY
+)"
+  if [[ "$UI_TERM_ON" == "true" ]]; then
+    record "settings debug terminal toggle on" PASS "checkbox enabled debug terminal panel; setting persisted"
+  else
+    record "settings debug terminal toggle on" FAIL "$UI_TERM_ON"
+  fi
+  click_rel 56 438    # Hide debug terminal again
+  sleep 0.6
+  UI_TERM_OFF="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
+import json, sqlite3, sys
+d = json.load(open(sys.argv[1])); ui = d["ui"]
+con = sqlite3.connect(sys.argv[2])
+row = con.execute("SELECT value FROM settings WHERE key='debug_terminal'").fetchone()
+print("true" if ui["debug_terminal_enabled"] is False and ui["debug_terminal_visible"] is False and row and row[0] == "0" else "ui=%s db=%s" % (ui, row))
+PY
+)"
+  if [[ "$UI_TERM_OFF" == "true" ]]; then
+    record "settings debug terminal toggle off" PASS "toggle hidden again; setting persisted off"
+  else
+    record "settings debug terminal toggle off" FAIL "$UI_TERM_OFF"
+  fi
+
+  click_rel 168 286   # Font size: 大 16 (Large 16)
+  sleep 0.8
+  UI_FONT_OK="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
+import json, sqlite3, sys
+d = json.load(open(sys.argv[1])); ui = d["ui"]
+con = sqlite3.connect(sys.argv[2])
+row = con.execute("SELECT value FROM settings WHERE key='font_size'").fetchone()
+ok = ui["font_size"] == 16 and ui["font_rem_size"] == 18 and row and row[0] == "16" and not d["errors"]
+print("true" if ok else "ui=%s db=%s" % (ui, row))
+PY
+)"
+  shot "15-font-large"
+  if [[ "$UI_FONT_OK" == "true" ]]; then
+    record "font size setting (16px large) persisted" PASS "report ui.font_size=16 rem=18, db setting=16 (screenshot 15)"
+  else
+    record "font size setting" FAIL "$UI_FONT_OK"
+  fi
+
+  # Drag opacity slider thumb from 100% to 70% (font=16 layout coordinates).
+  xdotool mousemove "$((WX + 288))" "$((WY + 382))" >/dev/null 2>&1 || true
+  sleep 0.2
+  xdotool mousedown 1 >/dev/null 2>&1 || true
+  sleep 0.2
+  for step in 270 250 230 210 190 170 150 138; do
+    xdotool mousemove "$((WX + step))" "$((WY + 382))" >/dev/null 2>&1 || true
+    sleep 0.06
+  done
+  xdotool mouseup 1 >/dev/null 2>&1 || true
+  sleep 0.7
+  UI_OPACITY_OK="$(python3 - "$UI_REPORT" "$UI_DIR/data/tips.db" <<'PY'
+import json, sqlite3, sys
+d = json.load(open(sys.argv[1])); ui = d["ui"]
+con = sqlite3.connect(sys.argv[2])
+row = con.execute("SELECT value FROM settings WHERE key='opacity'").fetchone()
+ok = ui["opacity_percent"] == 70 and row and row[0] == "70" and not d["errors"]
+print("true" if ok else "ui=%s db=%s" % (ui, row))
+PY
+)"
+  shot "16-opacity-70"
+  if [[ "$UI_OPACITY_OK" == "true" ]]; then
+    record "opacity setting (70% slider) persisted" PASS "report ui.opacity_percent=70, db setting=70 (screenshot 16)"
+  else
+    record "opacity setting" FAIL "$UI_OPACITY_OK"
+  fi
+
+  click_rel 88 95     # Notes tab
+  sleep 0.5
+  MAIN_UI="$(jget "$UI_REPORT" window.raw_handle | sed 's/^x11://')"
+  read -r BX BY <<< "$(xwin_xy "$MAIN_UI")"
+  xdotool mousemove "$((BX + 180))" "$((BY + 44))" >/dev/null 2>&1 || true
+  sleep 0.2
+  xdotool mousedown 1 >/dev/null 2>&1 || true
+  sleep 0.25
+  for off in 10 20 30 40 50 60 70; do
+    xdotool mousemove "$((BX + 180 + off))" "$((BY + 44 + off * 45 / 70))" >/dev/null 2>&1 || true
+    sleep 0.05
+  done
+  xdotool mouseup 1 >/dev/null 2>&1 || true
+  sleep 0.8
+  read -r NX NY <<< "$(xwin_xy "$MAIN_UI")"
+  UI_DRAG_OK="$(python3 - "$UI_REPORT" "$BX" "$BY" "$NX" "$NY" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1])); ui = r["ui"]
+bx, by, nx, ny = map(float, sys.argv[2:6])
+ok = ui["drag_events"] >= 1 and abs((nx - bx) - 70) <= 6 and abs((ny - by) - 45) <= 6 and not r["errors"]
+print("true" if ok else "events=%s delta=%.1f,%.1f" % (ui["drag_events"], nx - bx, ny - by))
+PY
+)"
+  scrot -o -a "${NX},${NY},380,680" "$OUT/17-drag-moved.png" >/dev/null 2>&1 || true
+  if [[ "$UI_DRAG_OK" == "true" ]]; then
+    record "titlebar drag moves window" PASS "bounds ${BX},${BY} -> ${NX},${NY}; drag_events>=1; click not misfired (screenshot 17)"
+  else
+    record "titlebar drag" FAIL "$UI_DRAG_OK (${BX},${BY} -> ${NX},${NY})"
+  fi
+
+  # Resize from bottom-right corner to ~680x720 (wide responsive layout).
+  xdotool mousemove "$((NX + 380 - 26))" "$((NY + 680 - 26))" >/dev/null 2>&1 || true
+  sleep 0.2
+  xdotool mousedown 1 >/dev/null 2>&1 || true
+  sleep 0.25
+  for off in 40 80 120 160 200 240 280 300; do
+    xdotool mousemove "$((NX + 380 - 26 + off))" "$((NY + 680 - 26 + off * 40 / 300))" >/dev/null 2>&1 || true
+    sleep 0.05
+  done
+  xdotool mouseup 1 >/dev/null 2>&1 || true
+  sleep 0.9
+  read -r RW RH <<< "$(xwin_wh "$MAIN_UI")"
+  UI_RESIZE_OK="$(python3 - "$UI_REPORT" "$RW" "$RH" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1])); ui = r["ui"]
+w, h = int(sys.argv[2]), int(sys.argv[3])
+ok = (
+    ui["resize_events"] >= 1
+    and ui["last_resize_edge"] == "bottom-right"
+    and ui["layout_mode"] == "wide"
+    and 640 <= w <= 760
+    and 690 <= h <= 800
+    and not r["errors"]
+)
+print("true" if ok else "ui=%s size=%sx%s" % (ui, w, h))
+PY
+)"
+  scrot -o -a "${NX},${NY},${RW},${RH}" "$OUT/18-resize-wide.png" >/dev/null 2>&1 || true
+  if [[ "$UI_RESIZE_OK" == "true" ]]; then
+    record "corner resize + responsive wide layout" PASS "bottom-right resize -> ${RW}x${RH}, layout_mode=wide (screenshot 18)"
+  else
+    record "corner resize" FAIL "$UI_RESIZE_OK"
+  fi
+
+  kill "$APP_PID" 2>/dev/null || true
+  wait "$APP_PID" 2>/dev/null || true
+  APP_PID=""
+  sleep 0.5
+
+  UI_REPORT2="$UI_DIR/report-cli.json"
+  setsid "$BIN" \
+    --data-dir "$UI_DIR/data" \
+    --report "$UI_REPORT2" \
+    --main-bounds 100,100,380,680 \
+    --no-tray --no-hotkey --no-single-instance \
+    --debug-terminal \
+    > "$UI_DIR/app-cli.log" 2>&1 < /dev/null &
+  APP_PID=$!
+  if wait_ready "$UI_REPORT2"; then
+    sleep 1.6
+    shot "19-debug-terminal-flag"
+    UI_CLI_OK="$(python3 - "$UI_REPORT2" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); ui = d["ui"]
+ok = (
+    ui["opacity_percent"] == 70
+    and ui["font_size"] == 16
+    and ui["debug_terminal_enabled"] is False
+    and ui["debug_terminal_forced"] is True
+    and ui["debug_terminal_visible"] is True
+    and not d["errors"]
+)
+print("true" if ok else json.dumps(ui))
+PY
+)"
+    if [[ "$UI_CLI_OK" == "true" ]]; then
+      record "settings persistence after restart + --debug-terminal flag" PASS "opacity=70, font=16 restored; debug terminal forced visible by CLI (screenshot 19)"
+    else
+      record "settings persistence + --debug-terminal" FAIL "$UI_CLI_OK"
+    fi
+  else
+    record "settings persistence + --debug-terminal" FAIL "app did not start; see $UI_DIR/app-cli.log"
+  fi
+  kill "$APP_PID" 2>/dev/null || true
+  wait "$APP_PID" 2>/dev/null || true
+  APP_PID=""
+  sleep 0.4
+else
+  record "default startup: no debug terminal" FAIL "app did not start; see $UI_DIR/app.log"
   kill "$APP_PID" 2>/dev/null || true
   wait "$APP_PID" 2>/dev/null || true
   APP_PID=""
