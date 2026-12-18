@@ -16,17 +16,19 @@ use gpui::prelude::FluentBuilder as _;
 #[cfg(feature = "gpui-component-ui")]
 use gpui::AppContext as _;
 use gpui::{
-    AnyElement, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, FocusHandle, FontWeight,
-    ImageSource, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit,
-    ParentElement, Pixels, Render, WindowAppearance,
-    ResizeEdge, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, StyledImage as _,
-    Subscription,
-    Task, Window, canvas, div, hsla, img, point, px, relative, rems, size,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, FocusHandle, Length, FontWeight,
+    ImageSource, InteractiveElement, IntoElement, KeyDownEvent, LineCap, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ObjectFit, ParentElement, Path, PathBuilder, PathStyle, Pixels, Render, ResizeEdge,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled,
+    StyledImage as _, Subscription, Task, Window, WindowAppearance, canvas, div, hsla, img,
+    linear_color_stop, linear_gradient, point, px, rgb, rgba, relative, rems, size,
+    transparent_black,
 };
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use tips_core::db::{Database, Note, Todo};
 use tips_core::i18n::{I18n, Locale};
 use tips_core::snap::{Rect, snap_rect};
+use crate::v3;
 
 use crate::autostart;
 use crate::backup;
@@ -102,6 +104,27 @@ impl QuickKind {
 enum NoteMode {
     Edit,
     Preview,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SliderKind {
+    FontSize,
+    Opacity,
+}
+
+impl SliderKind {
+    fn key(self) -> &'static str {
+        match self {
+            SliderKind::FontSize => "font_size",
+            SliderKind::Opacity => "opacity",
+        }
+    }
+    fn range(self) -> (f32, f32, f32) {
+        match self {
+            SliderKind::FontSize => (13.0, 18.0, 1.0),
+            SliderKind::Opacity => (70.0, 100.0, 5.0),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +327,32 @@ fn action_icon_data(name: &str) -> &'static [u8] {
         "upload" => include_bytes!("../assets/icons/upload.svg"),
         "download" => include_bytes!("../assets/icons/download.svg"),
         "ellipsis" => include_bytes!("../assets/icons/ellipsis.svg"),
+        "mark" => include_bytes!("../assets/icons/mark.svg"),
+        "back" => include_bytes!("../assets/icons/back.svg"),
+        "x" => include_bytes!("../assets/icons/x.svg"),
+        "chevron" => include_bytes!("../assets/icons/chevron.svg"),
+        "clock" => include_bytes!("../assets/icons/clock.svg"),
+        "flag" => include_bytes!("../assets/icons/flag.svg"),
+        "arrow-up" => include_bytes!("../assets/icons/arrow-up.svg"),
+        "note" => include_bytes!("../assets/icons/note.svg"),
+        "todo" => include_bytes!("../assets/icons/todo.svg"),
+        "globe" => include_bytes!("../assets/icons/globe.svg"),
+        "moon" => include_bytes!("../assets/icons/moon.svg"),
+        "snap" => include_bytes!("../assets/icons/snap.svg"),
+        "alert" => include_bytes!("../assets/icons/alert.svg"),
+        "local" => include_bytes!("../assets/icons/local.svg"),
+        "restore" => include_bytes!("../assets/icons/restore.svg"),
+        "type" => include_bytes!("../assets/icons/type.svg"),
+        "opacity" => include_bytes!("../assets/icons/opacity.svg"),
+        "refresh" => include_bytes!("../assets/icons/refresh.svg"),
+        "folder" => include_bytes!("../assets/icons/folder.svg"),
+        "external" => include_bytes!("../assets/icons/external.svg"),
+        "power" => include_bytes!("../assets/icons/power.svg"),
+        "plug" => include_bytes!("../assets/icons/plug.svg"),
+        "tray" => include_bytes!("../assets/icons/tray.svg"),
+        "undo" => include_bytes!("../assets/icons/undo.svg"),
+        "drag" => include_bytes!("../assets/icons/drag.svg"),
+        "sparkle" => include_bytes!("../assets/icons/sparkle.svg"),
         _ => include_bytes!("../assets/icons/ellipsis.svg"),
     }
 }
@@ -368,6 +417,10 @@ pub struct AppView {
     action_bar_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     settings_scroll: ScrollHandle,
     note_search_query: String,
+    editor_open: bool,
+    settings_return_tab: Tab,
+    hotkey_edit_open: bool,
+    editor_image_error: Option<String>,
     #[cfg(feature = "gpui-component-ui")]
     opacity_slider: gpui::Entity<SliderState>,
     #[cfg(feature = "gpui-component-ui")]
@@ -581,9 +634,9 @@ impl AppView {
             quick_todo_input,
             term_input,
         ) = {
-            let title_placeholder = i18n.t("notes.title_placeholder");
+            let title_placeholder = i18n.t("editor.title_placeholder");
             let search_placeholder = i18n.t("search.placeholder");
-            let editor_placeholder = i18n.t("notes.editor_placeholder");
+            let editor_placeholder = i18n.t("editor.body_placeholder");
             let todo_placeholder = i18n.t("todos.placeholder");
             let hotkey_placeholder = i18n.t("settings.hotkey.placeholder");
             let image_path_placeholder = i18n.t("image.path_placeholder");
@@ -601,6 +654,7 @@ impl AppView {
             });
             let editor = cx.new(|cx| {
                 TextareaState::new(window, cx)
+                    .auto_grow(1, 400)
                     .placeholder(editor_placeholder)
                     .default_value(initial_body)
             });
@@ -1001,6 +1055,10 @@ impl AppView {
             action_bar_bounds: Rc::new(RefCell::new(HashMap::new())),
             settings_scroll: ScrollHandle::new(),
             note_search_query: String::new(),
+            editor_open: false,
+            settings_return_tab: Tab::Notes,
+            hotkey_edit_open: false,
+            editor_image_error: None,
             #[cfg(feature = "gpui-component-ui")]
             opacity_slider,
             #[cfg(feature = "gpui-component-ui")]
@@ -1174,10 +1232,20 @@ impl AppView {
         self.action_menu_return_focus = None;
         self.report.ui.action_menu_open = None;
         if self.tab == tab {
+            if tab != Tab::Settings {
+                self.editor_open = false;
+                cx.notify();
+            }
             return;
         }
         #[cfg(feature = "gpui-component-ui")]
         self.flush_autosave(cx);
+        if self.tab != Tab::Settings {
+            self.settings_return_tab = self.tab;
+        }
+        if tab == Tab::Todos {
+            self.editor_open = false;
+        }
         self.tab = tab;
         self.report.ui.active_tab = match tab {
             Tab::Notes => "notes",
@@ -1230,10 +1298,10 @@ impl AppView {
 
     #[cfg(feature = "gpui-component-ui")]
     fn refresh_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let title = self.i18n.t("notes.title_placeholder");
+        let title = self.i18n.t("editor.title_placeholder");
         self.title_input
             .update(cx, |state, cx| state.set_placeholder(title, window, cx));
-        let editor = self.i18n.t("notes.editor_placeholder");
+        let editor = self.i18n.t("editor.body_placeholder");
         self.editor
             .update(cx, |state, cx| state.set_placeholder(editor, window, cx));
         let todo = self.i18n.t("todos.placeholder");
@@ -1634,15 +1702,15 @@ impl AppView {
                 cx.notify();
             }
             (ActionCtx::Settings, "window") => {
-                self.scroll_settings_to(1, window);
+                self.scroll_settings_to(4, window);
                 cx.notify();
             }
             (ActionCtx::Settings, "shortcut") => {
-                self.scroll_settings_to(2, window);
+                self.scroll_settings_to(3, window);
                 cx.notify();
             }
             (ActionCtx::Settings, "data") => {
-                self.scroll_settings_to(3, window);
+                self.scroll_settings_to(6, window);
                 cx.notify();
             }
             (ActionCtx::Settings, "backup") => {
@@ -1957,6 +2025,81 @@ impl AppView {
         cx.notify();
     }
 
+    /// Open a note as the standalone editor page (v3 screen).
+    #[cfg(feature = "gpui-component-ui")]
+    fn open_note_editor(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_autosave(cx);
+        self.selected_note_id = Some(id);
+        self.load_selected_note_into_inputs(window, cx);
+        self.note_mode = NoteMode::Edit;
+        self.editor_open = true;
+        self.editor_image_error = None;
+        self.action_menu = None;
+        self.action_menu_return_focus = None;
+        self.report.ui.action_menu_open = None;
+        self.tab = Tab::Notes;
+        self.editor
+            .update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn close_note_editor(&mut self, cx: &mut Context<Self>) {
+        self.flush_autosave(cx);
+        self.editor_open = false;
+        self.editor_image_error = None;
+        cx.notify();
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn cycle_selected_note_tag(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected_note_id else {
+            return;
+        };
+        let current = self
+            .notes
+            .iter()
+            .find(|note| note.id == id)
+            .map(v3::note_tag)
+            .unwrap_or(v3::Tag::Plain);
+        let next = current.cycle();
+        let variant = if next == v3::Tag::Thought { "sage" } else { "default" };
+        match self.db.update_note_meta(id, next.key(), variant) {
+            Ok(_) => {
+                if let Some(note) = self.notes.iter_mut().find(|note| note.id == id) {
+                    note.tag = next.key().to_string();
+                    note.variant = variant.to_string();
+                }
+                cx.notify();
+            }
+            Err(err) => self.record_error("update note tag", err, cx),
+        }
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn clear_note_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_search_query.clear();
+        self.note_search_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn remove_note_image(
+        &mut self,
+        image_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let body = self.editor.read(cx).value().to_string();
+        let Some(new_body) = remove_markdown_image_at(&body, image_index) else {
+            return;
+        };
+        self.editor
+            .update(cx, |state, cx| state.set_value(new_body, window, cx));
+        self.mark_dirty(cx);
+    }
+
     #[cfg(feature = "gpui-component-ui")]
     fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_autosave(cx);
@@ -1967,7 +2110,9 @@ impl AppView {
                 self.load_selected_note_into_inputs(window, cx);
                 self.note_mode = NoteMode::Edit;
                 self.tab = Tab::Notes;
-                self.title_input
+                self.editor_open = true;
+                self.editor_image_error = None;
+                self.editor
                     .update(cx, |state, cx| state.focus(window, cx));
                 log::info!("note created: id={id}");
                 cx.notify();
@@ -2009,6 +2154,7 @@ impl AppView {
                 }
                 self.selected_note_id = self.notes.first().map(|note| note.id);
                 self.load_selected_note_into_inputs(window, cx);
+                self.editor_open = false;
                 self.report.write(self.report_path.as_deref());
                 log::info!("note deleted: id={id}");
                 cx.notify();
@@ -2022,11 +2168,18 @@ impl AppView {
     fn add_todo_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(feature = "gpui-component-ui")]
         {
-            let title = self.todo_input.read(cx).value().trim().to_string();
-            if title.is_empty() {
+            let raw = self.todo_input.read(cx).value().trim().to_string();
+            if raw.is_empty() {
                 return;
             }
-            match self.db.create_todo(&title) {
+            let today = v3::today_local();
+            let tomorrow = v3::tomorrow_local();
+            let (title, due_at, priority) = v3::parse_quick_todo(&raw, &today, &tomorrow);
+            let title = if title.trim().is_empty() { raw } else { title };
+            match self
+                .db
+                .create_todo_with_meta(&title, due_at.as_deref(), priority, None)
+            {
                 Ok(id) => {
                     self.reload_todos(cx);
                     self.todo_input
@@ -3007,9 +3160,6 @@ impl AppView {
     #[cfg(feature = "gpui-component-ui")]
     fn render_component(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         window.set_rem_size(px(font_rem_size(self.font_size)));
-        let background = cx.theme().background;
-        let foreground = cx.theme().foreground;
-        let border = cx.theme().border;
         let width = window.bounds().size.width.as_f32();
         let layout_mode = layout_mode_for_width(width);
         let capacity = action_capacity(width);
@@ -3020,19 +3170,24 @@ impl AppView {
             self.report.ui.action_bar_capacity = capacity;
             self.report.write(self.report_path.as_deref());
         }
+        let editor_page =
+            self.tab == Tab::Notes && self.editor_open && self.selected_note_id.is_some();
+        let settings_page = self.tab == Tab::Settings;
+        let subpage = editor_page || settings_page;
 
-        let content = match self.tab {
-            Tab::Notes => self.render_notes(width, window, cx),
-            Tab::Todos => self.render_todos(width, cx),
-            Tab::Settings => self.render_settings(window, width, cx),
-        };
-
-        let opacity = self.opacity_percent as f32 / 100.0;
-        let font_family = if cfg!(target_os = "linux") {
-            "Noto Sans CJK SC"
+        let content = if editor_page {
+            self.render_note_editor(width, window, cx)
+        } else if settings_page {
+            self.render_settings(window, width, cx)
+        } else if self.tab == Tab::Todos {
+            self.render_todos(width, cx)
         } else {
-            ".SystemUIFont"
+            self.render_notes(width, window, cx)
         };
+        let header = self.render_header(width, cx);
+        let tabs = self.render_tabs(window, cx);
+        let opacity = self.opacity_percent as f32 / 100.0;
+
         let mut root = div()
             .id("app-root")
             .track_focus(&self.root_focus)
@@ -3040,12 +3195,13 @@ impl AppView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(background)
-            .text_color(foreground)
-            .font_family(font_family)
+            .bg(v3::bg())
+            .text_color(v3::ink())
+            .font_family(v3::ui_font())
+            .text_size(px(13.5))
+            .line_height(px(20.25))
             .opacity(opacity)
-            .border_1()
-            .border_color(border)
+            .overflow_hidden()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
                 if key == "escape" && this.action_menu.is_some() {
@@ -3059,25 +3215,39 @@ impl AppView {
                         this.set_debug_terminal(false, cx);
                     } else {
                         this.set_debug_terminal(true, cx);
-                        #[cfg(feature = "gpui-component-ui")]
                         this.term_input
                             .update(cx, |state, cx| state.focus(window, cx));
                     }
                 }
             }))
-            .child(self.render_header(width, cx))
-            .child(self.render_tabs(window, cx))
-            .child(
+            .child(header);
+
+        if self.pinned {
+            root = root.child(
                 div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .flex()
-                    .flex_col()
-                    .px_3()
-                    .pt_2()
-                    .pb_3()
-                    .child(content),
+                    .absolute()
+                    .top_0()
+                    .left(px((width - 46.0) / 2.0))
+                    .w(px(46.0))
+                    .h(px(3.0))
+                    .rounded_b(px(3.0))
+                    .bg(v3::accent()),
             );
+        }
+        if subpage {
+            root = root.child(content);
+        } else {
+            root = root
+                .child(tabs)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .child(content),
+                );
+        }
 
         if self.debug_terminal_visible() {
             root = root.child(self.render_debug_terminal(window, cx));
@@ -3106,10 +3276,6 @@ impl AppView {
         width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let muted = cx.theme().muted;
-        let muted_foreground = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        let danger = cx.theme().danger;
         let capacity = action_capacity(width) as usize;
         let pinned = self.pinned_ids(ctx);
         let visible: Vec<&'static ActionDef> = pinned
@@ -3133,86 +3299,129 @@ impl AppView {
         .top_0()
         .left_0()
         .size_full();
+        let is_todo = ctx == ActionCtx::Todo;
+        let is_format = ctx == ActionCtx::EditorFormat;
+        let (btn_w, btn_h, icon_size, radius, gap) = if is_todo {
+            (30., 30., 12., 9., 1.)
+        } else if is_format {
+            (30., 29., 15.5, 8., 2.)
+        } else {
+            (30., 30., 16., 9., 2.)
+        };
         let mut bar = div()
             .id(SharedString::from(format!("ab-bar-{bar_key}")))
             .relative()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(gap))
             .flex_shrink_0()
+            .when(is_format, |el| el.flex_1().min_w(px(0.)))
             .child(probe);
         for def in visible {
             let active = self.action_active(ctx, def.id, todo_id);
-            let tooltip = self.action_tooltip(ctx, def.id);
             let icon_name = if ctx == ActionCtx::Header && def.id == "pin" && !self.pinned {
                 "pin-off"
             } else {
                 def.icon
             };
-            let mut button = Button::new(SharedString::from(format!(
-                "ab-{bar_key}-{}",
-                def.id
-            )))
-            .icon(action_icon(icon_name))
-            .tooltip(tooltip.clone())
-            .accessibility_label(tooltip)
-            .compact();
-            if ctx == ActionCtx::Header && def.id == "pin" {
-                if self.pinned {
-                    button = button.primary();
-                } else {
-                    button = button
-                        .ghost()
-                        .border_1()
-                        .border_dashed()
-                        .border_color(border);
-                }
-            } else if active {
-                button = button.secondary();
+            let is_new_note = ctx == ActionCtx::Main && def.id == "new-note";
+            let tint = if active {
+                v3::accent_strong()
             } else {
-                button = button.ghost();
-                if def.danger {
-                    button = button.text_color(danger);
-                }
+                v3::ink_2()
+            };
+            let mut btn = div()
+                .id(SharedString::from(format!("ab-{bar_key}-{}", def.id)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .w(px(btn_w))
+                .h(px(btn_h))
+                .rounded(px(radius))
+                .cursor_pointer()
+                .text_color(tint)
+                .when(active, |el| el.bg(v3::accent_soft()))
+                .when(!active && !is_new_note, |el| {
+                    el.hover(move |s| {
+                        if def.danger {
+                            s.bg(v3::danger_soft()).text_color(v3::danger())
+                        } else {
+                            s.bg(v3::surface_2()).text_color(v3::ink())
+                        }
+                    })
+                });
+            if is_format && matches!(def.id, "bold" | "italic" | "heading") {
+                let glyph = match def.id {
+                    "bold" => "B",
+                    "italic" => "I",
+                    _ => "H",
+                };
+                btn = btn.child(
+                    div()
+                        .font_family(v3::serif_font())
+                        .text_size(px(14.))
+                        .line_height(px(14.))
+                        .font_weight(FontWeight(700.))
+                        .when(def.id == "italic", |el| el.italic())
+                        .child(glyph),
+                );
+            } else {
+                btn = btn.child(action_icon(icon_name).size(px(icon_size)));
             }
             let def_id = def.id;
-            button = button.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            btn = btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.run_action(ctx, def_id, todo_id, window, cx);
             }));
-            bar = bar.child(button);
+            bar = bar.child(btn);
         }
         let menu_open = self
             .action_menu
             .is_some_and(|menu| menu.ctx == ctx && menu.todo_id == todo_id);
-        let more_tip = self.i18n.t("ab.more_tip");
-        let more_label = self.i18n.t("ab.more");
-        let mut more = Button::new(SharedString::from(format!("ab-more-{bar_key}")))
-            .icon(action_icon("ellipsis"))
-            .tooltip(more_tip)
-            .accessibility_label(more_label)
-            .compact();
-        more = if menu_open {
-            more.secondary()
-        } else {
-            more.ghost().bg(muted)
-        };
-        let fallback = Bounds::new(
-            point(px((width - 44.0).max(8.0)), px(52.0)),
-            size(px(32.0), px(32.0)),
-        );
-        let open_key = bar_key;
-        more = more.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            if this
-                .action_menu
-                .is_some_and(|menu| menu.ctx == ctx && menu.todo_id == todo_id)
-            {
-                this.close_action_menu(window, cx);
-            } else {
-                this.open_action_menu(ctx, todo_id, &open_key, fallback, window, cx);
-            }
-        }));
-        bar = bar.child(more);
-        let _ = muted_foreground;
+        if is_format {
+            bar = bar.child(div().flex_1());
+        }
+        let more_key = bar_key.clone();
+        let more_btn = div()
+            .id(SharedString::from(format!("ab-more-{bar_key}")))
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .w(px(btn_w))
+            .h(px(btn_h))
+            .rounded(px(radius))
+            .cursor_pointer()
+            .when(menu_open, |el| el.bg(v3::ink()).text_color(v3::bg()))
+            .when(!menu_open && is_format, |el| {
+                el.bg(transparent_black())
+                    .border_1()
+                    .border_dashed()
+                    .border_color(v3::line_strong())
+                    .text_color(v3::ink_2())
+                    .hover(|s| s.bg(v3::surface_2()))
+            })
+            .when(!menu_open && !is_format, |el| {
+                el.bg(v3::surface_2())
+                    .text_color(v3::ink_2())
+                    .hover(|s| s.bg(v3::surface_3()).text_color(v3::ink()))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if this
+                    .action_menu
+                    .is_some_and(|menu| menu.ctx == ctx && menu.todo_id == todo_id)
+                {
+                    this.close_action_menu(window, cx);
+                } else {
+                    let fallback = Bounds::new(
+                        point(px((width - 44.0).max(8.0)), px(52.0)),
+                        size(px(30.0), px(30.0)),
+                    );
+                    this.open_action_menu(ctx, todo_id, &more_key, fallback, window, cx);
+                }
+            }))
+            .child(action_icon("ellipsis").size(px(if is_todo { 12. } else { 16. })));
+        bar = bar.child(more_btn);
         bar.into_any_element()
     }
 
@@ -3449,529 +3658,847 @@ impl AppView {
 
     #[cfg(feature = "gpui-component-ui")]
     fn render_header(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let background = cx.theme().background;
-        let border = cx.theme().border;
-        let primary = cx.theme().primary;
-        let primary_foreground = cx.theme().primary_foreground;
-        let next_locale = match self.i18n.locale() {
-            Locale::ZhCn => Locale::En,
-            Locale::En => Locale::ZhCn,
-        };
-        let switch_label = match self.i18n.locale() {
-            Locale::ZhCn => "EN",
-            Locale::En => "中文",
-        };
-        let app_name = self.i18n.t("app.name");
-
+        let action_bar = self.render_action_bar(ActionCtx::Header, None, width, cx);
         div()
-            .h(px(44.))
+            .h(px(42.0))
             .flex_shrink_0()
+            .relative()
             .flex()
             .items_center()
             .justify_between()
-            .px_3()
-            .bg(background)
-            .border_b_1()
-            .border_color(border)
+            .pl(px(10.0))
+            .pr(px(8.0))
             .child(
                 div()
                     .id("titlebar-drag")
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(px(0.0))
                     .h_full()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(8.0))
                     .cursor(CursorStyle::OpenHand)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            this.begin_window_drag(window, cx)
+                            this.begin_window_drag(window, cx);
                         }),
                     )
                     .child(
                         div()
-                            .w(px(22.))
-                            .h(px(22.))
+                            .w(px(23.0))
+                            .h(px(23.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_md()
-                            .bg(primary)
-                            .text_color(primary_foreground)
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .child("T"),
+                            .rounded(px(7.0))
+                            .bg(v3::accent())
+                            .text_color(v3::accent_ink())
+                            .shadow(v3::shadow_brand())
+                            .child(action_icon("mark").size(px(14.0))),
                     )
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(rems(1.2))
-                            .child(app_name),
+                            .font_family(v3::brand_font())
+                            .italic()
+                            .font_weight(FontWeight(500.0))
+                            .text_size(px(19.0))
+                            .line_height(px(19.0))
+                            .text_color(v3::ink())
+                            .child("tips"),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .child(self.render_action_bar(ActionCtx::Header, None, width, cx))
-                    .child(
-                        Button::new("header-lang-toggle")
-                            .label(switch_label)
-                            .ghost()
-                            .compact()
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.set_locale(next_locale, window, cx);
-                            })),
-                    ),
-            )
+            .child(action_bar)
             .into_any_element()
     }
 
     #[cfg(feature = "gpui-component-ui")]
     fn render_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted;
-        let background = cx.theme().background;
-        let foreground = cx.theme().foreground;
-        let muted_foreground = cx.theme().muted_foreground;
-
-        let tabs = [
-            (Tab::Notes, "tabs.notes"),
-            (Tab::Todos, "tabs.todos"),
-            (Tab::Settings, "tabs.settings"),
+        let open_todos = self.todos.iter().filter(|todo| !todo.completed).count();
+        let items: [(Tab, &'static str, &'static str, usize); 2] = [
+            (Tab::Notes, "note", "tabs.notes", self.notes.len()),
+            (Tab::Todos, "list-todo", "tabs.todos", open_todos),
         ];
-        let mut row = div()
+        let mut track = div()
             .flex()
             .items_center()
-            .gap_1()
-            .p_1()
-            .mx_3()
-            .mt_2()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .mx(px(12.0))
+            .h(px(34.0))
             .flex_shrink_0()
-            .rounded_lg()
-            .bg(muted);
-        for (tab, key) in tabs {
-            let active = self.tab == tab;
-            let label = self.i18n.t(key);
-            let focus_handle = window
-                .use_keyed_state(
-                    SharedString::from(format!("mvp-tab-focus-{key}")),
-                    cx,
-                    |_, cx| cx.focus_handle(),
+            .rounded(px(11.0))
+            .bg(v3::surface_2())
+            .border_1()
+            .border_color(v3::line());
+        let focused = self.root_focus.is_focused(window);
+        for (tab, icon, label_key, count) in items {
+            let active = if self.tab == Tab::Settings {
+                false
+            } else {
+                self.tab == tab
+            };
+            let label = self.i18n.t(label_key);
+            let tab_focus = self.root_focus.clone();
+            let mut tab_el = div()
+                .id(SharedString::from(format!("tab-{}", tab.as_str())))
+                .flex_1()
+                .h(px(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(5.0))
+                .px(px(8.0))
+                .rounded(px(8.0))
+                .cursor_pointer()
+                .font_family(v3::ui_font())
+                .text_size(px(11.5))
+                .line_height(px(17.25))
+                .font_weight(FontWeight(650.0))
+                .text_color(if active { v3::ink() } else { v3::ink_2() })
+                .when(active, |el| el.bg(v3::surface()).shadow(v3::shadow_raised()))
+                .when(!active, |el| el.hover(|s| s.bg(v3::surface_3())))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    tab_focus.focus(window, cx);
+                    this.set_tab(tab, cx);
+                }))
+                .child(
+                    action_icon(icon)
+                        .size(px(13.0))
+                        .text_color(if active { v3::ink() } else { v3::ink_3() }),
                 )
-                .read(cx)
-                .clone()
-                .tab_index(0)
-                .tab_stop(true);
-            let focused = focus_handle.is_focused(window);
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("mvp-tab-{key}")))
-                    .track_focus(&focus_handle)
-                    .tab_index(0)
-                    .tab_stop(true)
-                    .flex_1()
-                    .flex()
-                    .justify_center()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_sm()
-                    .text_color(if active { foreground } else { muted_foreground })
-                    .when(active, |el| el.bg(background).shadow_xs())
-                    .when(active, |el| el.font_weight(FontWeight::SEMIBOLD))
-                    .when(focused, |el| el.focus_ring_style(window, cx))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            this.set_tab(tab, cx);
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_tab(tab, cx)
-                    }))
-                    .child(label),
-            );
+                .child(label)
+                .child(
+                    div()
+                        .h(px(15.0))
+                        .min_w(px(16.0))
+                        .px(px(4.0))
+                        .rounded(px(5.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .font_family(v3::mono_font())
+                        .text_size(px(8.5))
+                        .line_height(px(8.5))
+                        .font_weight(FontWeight(600.0))
+                        .bg(if active {
+                            v3::accent_soft()
+                        } else {
+                            v3::surface_3()
+                        })
+                        .text_color(if active {
+                            v3::accent_strong()
+                        } else {
+                            v3::ink_3()
+                        })
+                        .child(count.to_string()),
+                );
+            if focused && self.tab == tab {
+                tab_el = tab_el.shadow(v3::shadow_raised());
+            }
+            track = track.child(tab_el);
         }
-        row.into_any_element()
+        track.into_any_element()
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_notes(
+    fn render_notes(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let heading = self.i18n.t("notes.heading");
+        let untitled = self.i18n.t("notes.untitled");
+        let query = self.note_search_query.clone();
+        let has_query = !query.trim().is_empty();
+        let notes = self.notes.clone();
+        let empty = notes.is_empty();
+        let now = now_ms();
+        let reading_font = reading_font_family(&self.font_family).to_string();
+        let excerpt_size = if self.font_family == "default" {
+            11.0
+        } else {
+            (self.font_size as f32 - 2.5).max(10.0)
+        };
+        let excerpt_lh = if self.font_family == "default" {
+            15.62
+        } else {
+            excerpt_size * 1.62
+        };
+
+        let action_bar = self.render_action_bar(ActionCtx::Main, None, width, cx);
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .h(px(40.0))
+            .flex_shrink_0()
+            .pt(px(4.0))
+            .pb(px(6.0))
+            .px(px(2.0))
+            .child(
+                div()
+                    .relative()
+                    .top(px(-5.0))
+                    .font_family(v3::serif_font())
+                    .text_size(px(22.0))
+                    .line_height(px(24.2))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink())
+                    .child(heading),
+            )
+            .child(action_bar);
+
+        let mut search = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(34.0))
+            .w_full()
+            .flex_shrink_0()
+            .pl(px(9.0))
+            .pr(px(7.0))
+            .rounded(px(10.0))
+            .bg(v3::surface())
+            .border_1()
+            .border_color(v3::line())
+            .shadow(v3::shadow_small())
+            .child(action_icon("search").size(px(14.0)).text_color(v3::ink_3()))
+            .child(
+                div().flex_1().min_w(px(0.0)).flex().items_center().child(
+                    Input::new(&self.note_search_input)
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full()
+                        .h(px(24.0))
+                        .px(px(0.0))
+                        .py(px(0.0))
+                        .text_size(px(12.0))
+                        .line_height(px(18.0))
+                        .text_color(v3::ink()),
+                ),
+            );
+        if has_query {
+            let count = notes
+                .iter()
+                .filter(|note| note_matches_query(note, &query))
+                .count()
+                .to_string();
+            search = search
+                .child(
+                    div()
+                        .h(px(22.0))
+                        .min_w(px(24.0))
+                        .px(px(7.0))
+                        .rounded(px(7.0))
+                        .bg(v3::surface_2())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .font_family(v3::mono_font())
+                        .text_size(px(10.0))
+                        .line_height(px(14.0))
+                        .font_weight(FontWeight(600.0))
+                        .text_color(v3::ink_3())
+                        .child(count),
+                )
+                .child(
+                    div()
+                        .id("note-search-clear")
+                        .size(px(22.0))
+                        .rounded(px(7.0))
+                        .bg(v3::surface_2())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_color(v3::ink_2())
+                        .hover(|s| s.bg(v3::surface_3()).text_color(v3::ink()))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.clear_note_search(window, cx)
+                        }))
+                        .child(action_icon("x").size(px(12.0))),
+                );
+        }
+
+        let visible_notes: Vec<Note> = notes
+            .iter()
+            .filter(|note| note_matches_query(note, &query))
+            .cloned()
+            .collect();
+
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .pt(px(2.0))
+            .px(px(12.0))
+            .pb(px(12.0))
+            .child(head)
+            .child(search);
+
+        if empty {
+            let hint = self
+                .i18n
+                .tf("notes.empty_hint", &[("keys", &self.hotkey_binding)]);
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .pt(px(70.0))
+                    .pb(px(30.0))
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .size(px(52.0))
+                            .rounded(px(16.0))
+                            .bg(v3::surface())
+                            .border_1()
+                            .border_color(v3::line())
+                            .shadow(v3::shadow_card())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(v3::ink_3())
+                            .child(action_icon("note").size(px(24.0))),
+                    )
+                    .child(
+                        div()
+                            .font_family(v3::serif_font())
+                            .text_size(px(17.0))
+                            .line_height(px(22.0))
+                            .font_weight(FontWeight(600.0))
+                            .text_color(v3::ink())
+                            .child(self.i18n.t("notes.empty_title")),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(260.0))
+                            .text_center()
+                            .text_size(px(11.5))
+                            .line_height(px(18.0))
+                            .text_color(v3::ink_3())
+                            .child(self.i18n.t("notes.empty_desc")),
+                    )
+                    .child(
+                        div()
+                            .id("notes-empty-action")
+                            .cursor_pointer()
+                            .h(px(30.0))
+                            .px(px(12.0))
+                            .rounded(px(9.0))
+                            .bg(v3::accent())
+                            .text_color(v3::accent_ink())
+                            .flex()
+                            .items_center()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight(650.0))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.new_note(window, cx)
+                            }))
+                            .child(self.i18n.t("notes.empty_action")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .line_height(px(15.0))
+                            .text_color(v3::ink_4())
+                            .child(hint),
+                    ),
+            );
+        } else if visible_notes.is_empty() {
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .pt(px(70.0))
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .font_family(v3::serif_font())
+                            .text_size(px(17.0))
+                            .line_height(px(22.0))
+                            .font_weight(FontWeight(600.0))
+                            .text_color(v3::ink())
+                            .child(self.i18n.t("notes.no_result_title")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .line_height(px(18.0))
+                            .text_color(v3::ink_3())
+                            .child(self.i18n.t("notes.no_result_desc")),
+                    )
+                    .child(
+                        div()
+                            .id("notes-reset-search")
+                            .cursor_pointer()
+                            .h(px(30.0))
+                            .px(px(12.0))
+                            .rounded(px(9.0))
+                            .bg(v3::surface_2())
+                            .border_1()
+                            .border_color(v3::line())
+                            .flex()
+                            .items_center()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight(650.0))
+                            .text_color(v3::ink_2())
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.clear_note_search(window, cx)
+                            }))
+                            .child(self.i18n.t("notes.clear_search")),
+                    ),
+            );
+        } else {
+            let mut list = div().flex().flex_col().gap(px(8.0)).w_full();
+            for note in &visible_notes {
+                let tag = v3::note_tag(note);
+                let (tag_bg, tag_fg) = tag.colors();
+                let sage = v3::note_is_sage(note);
+                let quote = v3::note_is_quote(note);
+                let id = note.id;
+                let title = if note.title.trim().is_empty() {
+                    untitled.clone()
+                } else {
+                    note.title.clone()
+                };
+                let summary = v3::plain_excerpt(&note.body, 80);
+                let time_label = relative_time_label(&self.i18n, &note.updated_at, now);
+                let image_count = count_markdown_images(&note.body);
+                let task_count = count_markdown_tasks(&note.body);
+                let thumbnail = first_image_path(&note.body, &self.data_dir);
+                let tag_label = self.i18n.t(tag.label_key());
+
+                let mut card = div()
+                    .id(SharedString::from(format!("note-card-{id}")))
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .pt(px(10.0))
+                    .px(px(10.0))
+                    .pb(px(9.0))
+                    .rounded(px(13.0))
+                    .border_1()
+                    .shadow(v3::shadow_card())
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_note_editor(id, window, cx);
+                    }));
+                if sage {
+                    card = card
+                        .bg(if v3::is_dark() {
+                            linear_gradient(
+                                145.0,
+                                linear_color_stop(rgb(0x262A23), 0.0),
+                                linear_color_stop(rgb(0x22251F), 1.0),
+                            )
+                        } else {
+                            linear_gradient(
+                                145.0,
+                                linear_color_stop(rgb(0xF3F3E7), 0.0),
+                                linear_color_stop(rgb(0xE9EEE0), 1.0),
+                            )
+                        })
+                        .border_color(if v3::is_dark() {
+                            rgba(0x9BB0962E)
+                        } else {
+                            rgba(0x4E62722E)
+                        });
+                } else {
+                    card = card.bg(v3::surface()).border_color(v3::line());
+                }
+                if quote {
+                    card = card.child(
+                        div()
+                            .absolute()
+                            .top(px(-6.0))
+                            .right(px(10.0))
+                            .font_family(v3::serif_font())
+                            .text_size(px(72.0))
+                            .line_height(px(72.0))
+                            .text_color(v3::sage())
+                            .opacity(0.10)
+                            .child("”"),
+                    );
+                }
+                let mut text_col = div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(-3.0))
+                            .font_family(v3::serif_font())
+                            .text_size(px(if sage { 15.0 } else { 14.5 }))
+                            .line_height(px(if sage { 19.2 } else { 18.27 }))
+                            .font_weight(FontWeight(600.0))
+                            .text_color(v3::ink())
+                            .mb(px(2.0))
+                            .truncate()
+                            .child(title),
+                    );
+                if !summary.is_empty() {
+                    text_col = text_col.child(
+                        div()
+                            .relative()
+                            .top(px(-1.0))
+                            .font_family(reading_font.clone())
+                            .text_size(px(excerpt_size))
+                            .line_height(px(excerpt_lh))
+                            .text_color(v3::ink_2())
+                            .line_clamp(2)
+                            .child(summary),
+                    );
+                }
+                let mut body_row = div()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.0))
+                    .w_full()
+                    .min_w(px(0.0))
+                    .child(text_col);
+                if let Some(path) = thumbnail {
+                    body_row = body_row.child(
+                        div()
+                            .w(px(56.0))
+                            .h(px(44.0))
+                            .flex_shrink_0()
+                            .rounded(px(8.0))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(v3::line())
+                            .shadow(v3::shadow_thumb())
+                            .child(img(path).object_fit(ObjectFit::Cover).w_full().h_full()),
+                    );
+                }
+                card = card.child(body_row);
+
+                let mut foot = div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(7.0))
+                    .mt(px(5.0))
+                    .pt(px(4.0))
+                    .border_t_1()
+                    .border_dashed()
+                    .border_color(v3::line())
+                    .child(
+                        div()
+                            .h(px(18.0))
+                            .px(px(6.0))
+                            .rounded(px(999.0))
+                            .bg(tag_bg)
+                            .text_color(tag_fg)
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .text_size(px(9.5))
+                            .line_height(px(9.5))
+                            .font_weight(FontWeight(600.0))
+                            .child(div().size(px(4.0)).rounded(px(999.0)).bg(tag_fg))
+                            .child(tag_label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .line_height(px(15.0))
+                            .font_weight(FontWeight(500.0))
+                            .text_color(v3::ink_3())
+                            .child(time_label),
+                    );
+                if image_count > 0 {
+                    foot = foot.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
+                            .text_color(v3::ink_3())
+                            .child(action_icon("image").size(px(11.0)))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .line_height(px(15.0))
+                                    .font_weight(FontWeight(500.0))
+                                    .child(image_count.to_string()),
+                            ),
+                    );
+                }
+                if task_count > 0 {
+                    foot = foot.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
+                            .text_color(v3::ink_3())
+                            .child(action_icon("list-checks").size(px(11.0)))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .line_height(px(15.0))
+                                    .font_weight(FontWeight(500.0))
+                                    .child(task_count.to_string()),
+                            ),
+                    );
+                }
+                card = card.child(foot);
+                list = list.child(card);
+            }
+            page = page.child(list);
+        }
+
+        div()
+            .id("notes-scroll")
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scrollbar()
+            .child(page)
+            .into_any_element()
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn render_note_editor(
         &mut self,
         width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let muted_foreground = cx.theme().muted_foreground;
-        let meta_icon = cx.theme().muted_foreground;
-        let background = cx.theme().background;
-        let border = cx.theme().border;
-        let list_hover = cx.theme().list_hover;
-        let list_active = cx.theme().list_active;
-        let list_active_border = cx.theme().list_active_border;
-        let wide = width >= WIDE_LAYOUT_MIN_WIDTH;
-
-        let count_label = self
-            .i18n
-            .tf("notes.count", &[("count", &self.notes.len().to_string())]);
-        let heading = self.i18n.t("notes.heading");
-        let untitled = self.i18n.t("notes.untitled");
-        let empty_label = self.i18n.t("notes.empty");
-        let search_empty_label = self.i18n.t("search.empty");
-        let selected = self.selected_note_id;
-        let notes = self.notes.clone();
-        let empty = notes.is_empty();
-        let query = self.note_search_query.clone();
-        let reading_font = reading_font_family(&self.font_family);
-        let now = now_ms();
-
-        let top = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .flex_shrink_0()
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap_2()
-                    .min_w(px(0.))
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(rems(1.2))
-                            .truncate()
-                            .child(heading),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted_foreground)
-                            .line_height(rems(1.2))
-                            .child(count_label),
-                    ),
-            )
-            .child(self.render_action_bar(ActionCtx::Main, None, width, cx));
-
-        let mut page = div()
-            .flex_1()
-            .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(top);
-
-        if !empty {
-            page = page.child(
-                div()
-                    .flex_shrink_0()
-                    .child(
-                        Input::new(&self.note_search_input)
-                            .h(px(34.))
-                            .w_full(),
-                    ),
-            );
-        }
-
-        let visible_notes: Vec<Note> = notes
-            .into_iter()
-            .filter(|note| note_matches_query(note, &query))
-            .collect();
-        let no_matches = !empty && visible_notes.is_empty();
-
-        let mut list = div()
-            .id("mvp-notes-list")
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .min_h(px(0.))
-            .overflow_y_scrollbar()
-            .when(wide, |el| {
-                el.w(px(224.))
-                    .h_full()
-                    .flex_shrink_0()
-                    .pr_1()
-            })
-            .when(!wide, |el| {
-                el.w_full()
-                    .h(relative(0.40))
-                    .min_h(px(128.))
-                    .max_h(px(260.))
-                    .flex_shrink_0()
-            });
-        for note in &visible_notes {
-            let is_selected = selected == Some(note.id);
-            let title = if note.title.trim().is_empty() {
-                untitled.clone()
-            } else {
-                note.title.clone()
-            };
-            let summary = note_summary(&note.body, 60);
-            let id = note.id;
-            let image_count = count_markdown_images(&note.body);
-            let task_count = count_markdown_tasks(&note.body);
-            let thumbnail = first_image_path(&note.body, &self.data_dir);
-            let time_label = relative_time_label(&self.i18n, &note.updated_at, now);
-            let focus_handle = window
-                .use_keyed_state(
-                    SharedString::from(format!("mvp-note-focus-{id}")),
-                    cx,
-                    |_, cx| cx.focus_handle(),
-                )
-                .read(cx)
-                .clone()
-                .tab_index(0)
-                .tab_stop(true);
-            let focused = focus_handle.is_focused(window);
-            let mut body_col = div()
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .flex_1()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .text_sm()
-                        .line_height(rems(1.2))
-                        .font_weight(if is_selected {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .truncate()
-                        .child(title),
-                );
-            if !summary.is_empty() {
-                body_col = body_col.child(
-                    div()
-                        .text_xs()
-                        .line_height(rems(1.3))
-                        .text_color(muted_foreground)
-                        .line_clamp(2)
-                        .child(summary),
-                );
-            }
-            let mut main_row = div().flex().items_start().gap_2().w_full().min_w(px(0.)).child(body_col);
-            if let Some(path) = thumbnail {
-                main_row = main_row.child(
-                    div()
-                        .size(px(40.))
-                        .flex_shrink_0()
-                        .rounded_md()
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(border)
-                        .child(
-                            img(ImageSource::from(path))
-                                .size_full()
-                                .object_fit(ObjectFit::Cover),
-                        ),
-                );
-            }
-            let mut meta = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .line_height(rems(1.1))
-                .text_color(muted_foreground)
-                .child(div().child(time_label));
-            if image_count > 0 {
-                meta = meta.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(3.))
-                        .child(
-                            Icon::default()
-                                .data(action_icon_data("image"))
-                                .size(px(12.))
-                                .text_color(meta_icon),
-                        )
-                        .child(image_count.to_string()),
-                );
-            }
-            if task_count > 0 {
-                meta = meta.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(3.))
-                        .child(
-                            Icon::default()
-                                .data(action_icon_data("list-checks"))
-                                .size(px(12.))
-                                .text_color(meta_icon),
-                        )
-                        .child(task_count.to_string()),
-                );
-            }
-            let card = div()
-                .id(SharedString::from(format!("mvp-note-card-{id}")))
-                .track_focus(&focus_handle)
-                .tab_index(0)
-                .tab_stop(true)
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .w_full()
-                .flex_shrink_0()
-                .px(px(12.))
-                .py(px(10.))
-                .rounded_md()
-                .border_1()
-                .cursor_pointer()
-                .bg(if is_selected { list_active } else { background })
-                .border_color(if is_selected { list_active_border } else { border })
-                .font_family(reading_font)
-                .hover(move |style| style.bg(list_hover))
-                .when(focused, |el| el.focus_ring_style(window, cx))
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        this.select_note(id, window, cx);
-                    }
-                }))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.select_note(id, window, cx)
-                }))
-                .child(main_row)
-                .child(meta);
-            list = list.child(card);
-        }
-
-        let editor_area = if self.selected_note_id.is_some() && !no_matches {
-            self.render_note_editor(width, cx)
-        } else {
-            let label = if no_matches {
-                search_empty_label
-            } else {
-                empty_label
-            };
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .min_h(px(0.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .text_sm()
-                        .line_height(rems(1.4))
-                        .text_color(muted_foreground)
-                        .child(label),
-                )
-                .into_any_element()
-        };
-
-        if empty || no_matches {
-            page = page.child(editor_area);
-        } else if wide {
-            page = page.child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .flex()
-                    .flex_row()
-                    .gap_3()
-                    .child(list)
-                    .child(editor_area),
-            );
-        } else {
-            page = page.child(list).child(editor_area);
-        }
-        page.into_any_element()
-    }
-
-    #[cfg(feature = "gpui-component-ui")]
-    fn render_note_editor(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let background = cx.theme().background;
-        let border = cx.theme().border;
-        let danger = cx.theme().danger;
-        let muted_foreground = cx.theme().muted_foreground;
-        let reading_font = reading_font_family(&self.font_family);
         let mode = self.note_mode;
-
+        let reading_font = reading_font_family(&self.font_family);
+        let body_size = if self.font_family == "default" {
+            13.0
+        } else {
+            self.font_size as f32
+        };
+        let body_lh = body_size * 1.84;
+        let now = now_ms();
+        let selected = self
+            .selected_note_id
+            .and_then(|id| self.notes.iter().find(|note| note.id == id).cloned());
+        let tag = selected.as_ref().map(v3::note_tag).unwrap_or(v3::Tag::Plain);
+        let (tag_bg, tag_fg) = tag.colors();
+        let tag_label = self.i18n.t(tag.label_key());
+        let is_new = selected
+            .as_ref()
+            .is_some_and(|note| note.title.trim().is_empty() && note.body.trim().is_empty());
+        let editor_label = self.i18n.t(if is_new {
+            "editor.label.new"
+        } else {
+            "editor.label.edit"
+        });
+        let updated_at = selected
+            .as_ref()
+            .map(|note| note.updated_at.clone())
+            .unwrap_or_default();
+        let time_label = if updated_at.is_empty() {
+            String::new()
+        } else {
+            relative_time_label(&self.i18n, &updated_at, now)
+        };
+        let body_now = self.editor.read(cx).value().to_string();
+        let words = v3::word_count(&body_now).to_string();
+        let meta_text = if time_label.is_empty() {
+            self.i18n.tf("editor.words", &[("n", &words)])
+        } else {
+            let meta = self.i18n.tf("editor.meta", &[("time", &time_label)]);
+            let words_text = self.i18n.tf("editor.words", &[("n", &words)]);
+            format!("{meta} · {words_text}")
+        };
         let save_status = if let Some(err) = &self.save_error {
             truncate(err, 28)
         } else if self.dirty {
-            self.i18n.t("notes.saving")
+            self.i18n.t("editor.saving")
         } else {
-            self.i18n.t("notes.saved")
+            self.i18n.t("editor.saved")
         };
         let status_color = if self.save_error.is_some() {
-            danger
+            v3::danger()
+        } else if self.dirty {
+            v3::amber()
         } else {
-            muted_foreground
+            v3::sage()
         };
-
-        let title_row = div()
+        let status_dot = div().size(px(5.0)).rounded(px(999.0)).bg(status_color);
+        let status_ring = if self.save_error.is_some() {
+            v3::danger_soft()
+        } else if self.dirty {
+            v3::amber_soft()
+        } else {
+            v3::sage_soft()
+        };
+        let status = div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(px(5.0))
+            .text_size(px(10.5))
+            .line_height(px(15.75))
+            .font_weight(FontWeight(500.0))
+            .text_color(v3::ink_3())
+            .child(status_dot.shadow(v3::ring_shadow(status_ring, 2.0)))
+            .child(save_status);
+
+        let back_button = div()
+            .id("editor-back")
+            .size(px(30.0))
+            .rounded(px(9.0))
+            .flex()
+            .items_center()
+            .justify_center()
             .flex_shrink_0()
+            .cursor_pointer()
+            .text_color(v3::ink_2())
+            .hover(|s| s.bg(v3::surface_2()).text_color(v3::ink()))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.close_note_editor(cx)
+            }))
+            .child(action_icon("back").size(px(16.0)));
+        let actions = self.render_action_bar(ActionCtx::Editor, None, width, cx);
+        let subhead = div()
+            .h(px(46.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .pt(px(2.0))
+            .pl(px(8.0))
+            .pr(px(10.0))
+            .child(back_button)
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
-                    .child(Input::new(&self.title_input).w_full()),
-            );
+                    .min_w(px(0.0))
+                    .pl(px(2.0))
+                    .text_size(px(12.0))
+                    .line_height(px(18.0))
+                    .font_weight(FontWeight(650.0))
+                    .text_color(v3::ink())
+                    .truncate()
+                    .child(editor_label),
+            )
+            .child(actions);
 
-        let toolbar = div()
+        let tag_chip = div()
+            .id("editor-tag-chip")
+            .h(px(20.0))
+            .px(px(7.0))
+            .rounded(px(999.0))
+            .bg(tag_bg)
+            .text_color(tag_fg)
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .text_size(px(10.5))
+            .line_height(px(10.5))
+            .font_weight(FontWeight(600.0))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.cycle_selected_note_tag(cx)
+            }))
+            .child(div().size(px(5.0)).rounded(px(999.0)).bg(tag_fg))
+            .child(tag_label);
+
+        let tag_row = div()
             .flex()
             .items_center()
             .justify_between()
-            .gap_2()
-            .flex_shrink_0()
-            .child(self.render_action_bar(ActionCtx::Editor, None, width, cx))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(status_color)
-                    .line_height(rems(1.2))
-                    .truncate()
-                    .child(save_status),
-            );
+            .gap(px(8.0))
+            .h(px(20.0))
+            .mb(px(9.0))
+            .child(tag_chip)
+            .child(status);
 
-        let format_bar = if mode == NoteMode::Edit {
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .flex_shrink_0()
-                .child(self.render_action_bar(
-                    ActionCtx::EditorFormat,
-                    None,
-                    width,
-                    cx,
-                ))
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
+        let mut title_field = Input::new(&self.title_input);
+        {
+            let style = title_field.style();
+            style.size.height = Some(Length::Definite(px(32.34).into()));
+            style.padding.top = Some(px(0.0).into());
+            style.padding.bottom = Some(px(0.0).into());
+            style.padding.left = Some(px(0.0).into());
+            style.padding.right = Some(px(0.0).into());
+        }
+        let title_field = title_field
+            .appearance(false)
+            .bordered(false)
+            .w_full()
+            .mt(px(-5.0))
+            .font_family(v3::serif_font())
+            .text_size(px(24.5))
+            .line_height(px(32.34))
+            .font_weight(FontWeight(600.0))
+            .text_color(v3::ink());
+        let title_input = div().w_full().h(px(32.34)).child(title_field);
 
-        let body = match mode {
-            NoteMode::Edit => div()
-                .flex_1()
-                .min_h(px(0.))
-                .min_w(px(0.))
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    Textarea::new(&self.editor)
-                        .w_full()
-                        .h_full()
-                        .font_family(reading_font),
-                )
-                .into_any_element(),
+        let meta_row = div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .mt(px(7.0))
+            .text_size(px(10.5))
+            .line_height(px(15.75))
+            .text_color(v3::ink_3())
+            .child(meta_text);
+
+        let doc = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .pt(px(2.0))
+            .px(px(2.0))
+            .child(tag_row)
+            .child(title_input)
+            .child(meta_row);
+
+        let toolbar_actions = self.render_action_bar(ActionCtx::EditorFormat, None, width, cx);
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .w_full()
+            .h(px(40.0))
+            .p(px(4.0))
+            .mt(px(12.0))
+            .rounded(px(12.0))
+            .bg(v3::surface())
+            .border_1()
+            .border_color(v3::line())
+            .shadow(v3::shadow_toolbar())
+            .child(toolbar_actions);
+
+        let images = extract_markdown_images(&body_now);
+        let mut workspace = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .mt(px(12.0))
+            .min_w(px(0.0));
+        match mode {
+            NoteMode::Edit => {
+                workspace = workspace.child(
+                    div().w_full().min_h(px(240.0)).flex().flex_col().child(
+                        Textarea::new(&self.editor)
+                            .appearance(false)
+                            .bordered(false)
+                            .w(px(367.0))
+                            .ml(px(-11.0))
+                            .mt(px(-9.0))
+                            .px(px(0.0))
+                            .py(px(0.0))
+                            .font_family(reading_font)
+                            .text_size(px(body_size))
+                            .line_height(px(body_lh))
+                            .text_color(v3::ink()),
+                    ),
+                );
+            }
             NoteMode::Preview => {
-                let markdown = self.editor.read(cx).value().to_string();
                 let base = self.data_dir.clone();
                 let resolver = move |uri: &gpui::SharedUri| {
                     let raw = uri.to_string();
@@ -3989,695 +4516,1881 @@ impl AppView {
                     };
                     ImageSource::from(resolved)
                 };
-                div()
-                    .id("mvp-note-preview-scroll")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .min_w(px(0.))
-                    .overflow_y_scrollbar()
-                    .p_3()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(border)
-                    .bg(background)
-                    .font_family(reading_font)
-                    .child(
-                        TextView::markdown("mvp-note-preview", markdown)
-                            .selectable(true)
-                            .font_family(reading_font)
-                            .image_source(resolver),
-                    )
-                    .into_any_element()
+                workspace = workspace.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .font_family(reading_font)
+                        .text_size(px(body_size))
+                        .line_height(px(body_lh))
+                        .text_color(v3::ink())
+                        .child(
+                            TextView::markdown("mvp-note-preview", body_now.clone())
+                                .selectable(true)
+                                .font_family(reading_font)
+                                .image_source(resolver),
+                        ),
+                );
             }
-        };
+        }
 
-        let mut stack = div()
+        if !images.is_empty() {
+            let label = format!("{} · {}", self.i18n.t("editor.imageCount"), images.len());
+            let mut tray = div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(7.0))
+                .w_full()
+                .mt(px(13.0))
+                .pt(px(10.0))
+                .border_t_1()
+                .border_dashed()
+                .border_color(v3::line())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .mr(px(2.0))
+                        .text_size(px(10.0))
+                        .line_height(px(15.0))
+                        .font_weight(FontWeight(700.0))
+                        .text_color(v3::ink_3())
+                        .child(action_icon("image").size(px(12.0)))
+                        .child(label),
+                );
+            for (idx, (_alt, src)) in images.iter().enumerate() {
+                let Some(path) = resolve_local_image(src, &self.data_dir) else {
+                    continue;
+                };
+                tray = tray.child(
+                    div()
+                        .relative()
+                        .w(px(58.0))
+                        .h(px(43.0))
+                        .child(
+                            img(path)
+                                .object_fit(ObjectFit::Cover)
+                                .w_full()
+                                .h_full()
+                                .rounded(px(8.0))
+                                .border_1()
+                                .border_color(v3::line_strong())
+                                .shadow(v3::shadow_small()),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("editor-img-remove-{idx}")))
+                                .absolute()
+                                .top(px(-5.0))
+                                .right(px(-5.0))
+                                .size(px(17.0))
+                                .rounded(px(999.0))
+                                .bg(v3::ink())
+                                .text_color(v3::bg())
+                                .border_2()
+                                .border_color(v3::surface())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.remove_note_image(idx, window, cx)
+                                }))
+                                .child(action_icon("x").size(px(9.0))),
+                        ),
+                );
+            }
+            workspace = workspace.child(tray);
+        }
+
+        if let Some(err) = self.editor_image_error.clone() {
+            workspace = workspace.child(
+                div()
+                    .mt(px(6.0))
+                    .text_size(px(10.0))
+                    .line_height(px(15.0))
+                    .text_color(v3::danger())
+                    .child(truncate(&err, 100)),
+            );
+        }
+
+        let footnote = div()
+            .flex()
+            .justify_center()
+            .w_full()
+            .mt(px(18.0))
+            .font_family(v3::mono_font())
+            .text_size(px(9.5))
+            .line_height(px(14.25))
+            .font_weight(FontWeight(600.0))
+            .text_color(v3::ink_4())
+            .child(self.i18n.t("editor.footnote").to_uppercase());
+
+        let scroll = div()
+            .id("editor-scroll")
             .flex_1()
-            .min_h(px(0.))
-            .min_w(px(0.))
+            .min_h(px(0.0))
+            .w_full()
+            .overflow_y_scrollbar()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .pt(px(2.0))
+                    .px(px(12.0))
+                    .pb(px(12.0))
+                    .child(doc)
+                    .child(toolbar)
+                    .child(workspace)
+                    .child(footnote),
+            );
+
+        div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(title_row)
-            .child(toolbar);
-        if mode == NoteMode::Edit {
-            stack = stack.child(format_bar);
-        }
-        stack.child(body).into_any_element()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .child(subhead)
+            .child(scroll)
+            .into_any_element()
     }
 
     #[cfg(feature = "gpui-component-ui")]
     fn render_todos(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let background = cx.theme().background;
-        let border = cx.theme().border;
-        let foreground = cx.theme().foreground;
-        let muted_foreground = cx.theme().muted_foreground;
-
         let heading = self.i18n.t("todos.heading");
-        let add_label = self.i18n.t("todos.add");
-        let empty_label = self.i18n.t("todos.empty");
-        let done = self.todos.iter().filter(|todo| todo.completed).count();
-        let total = self.todos.len();
-        let count_label = self.i18n.tf(
-            "todos.count",
-            &[("done", &done.to_string()), ("total", &total.to_string())],
-        );
         let todos = self.todos.clone();
+        let today = v3::today_local();
+        let tomorrow = v3::tomorrow_local();
+        let today_items: Vec<&Todo> = todos
+            .iter()
+            .filter(|todo| match todo.due_at.as_deref() {
+                None => true,
+                Some(due) => v3::due_date(due) <= today.as_str(),
+            })
+            .collect();
+        let total = today_items.len();
+        let done = today_items.iter().filter(|todo| todo.completed).count();
+        let remaining = total.saturating_sub(done);
+        let progress = if total == 0 {
+            0.0
+        } else {
+            done as f32 / total as f32
+        };
+        let percent = (progress * 100.0).round() as u32;
+        let untitled = self.i18n.t("notes.untitled");
 
-        let top = div()
+        let action_bar = self.render_action_bar(ActionCtx::Main, None, width, cx);
+        let head = div()
             .flex()
             .items_center()
             .justify_between()
-            .gap_2()
+            .gap(px(8.0))
+            .h(px(40.0))
+            .flex_shrink_0()
+            .pt(px(4.0))
+            .pb(px(6.0))
+            .px(px(2.0))
+            .child(
+                div()
+                    .relative()
+                    .top(px(-5.0))
+                    .font_family(v3::serif_font())
+                    .text_size(px(22.0))
+                    .line_height(px(24.2))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink())
+                    .child(heading),
+            )
+            .child(action_bar);
+
+        let ring = div()
+            .relative()
+            .w(px(38.0))
+            .h(px(38.0))
             .flex_shrink_0()
             .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap_2()
-                    .min_w(px(0.))
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(rems(1.2))
-                            .child(heading),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted_foreground)
-                            .line_height(rems(1.2))
-                            .child(count_label),
-                    ),
-            )
-            .child(self.render_action_bar(ActionCtx::Main, None, width, cx));
-
-        let add_row = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .flex_shrink_0()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(Input::new(&self.todo_input).w_full()),
+                canvas(
+                    |_, _, _| {},
+                    move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+                        let size = bounds.size.width.min(bounds.size.height).as_f32();
+                        if size <= 0.0 {
+                            return;
+                        }
+                        let r = size / 2.0 - 3.7;
+                        if let Some(path) = ring_arc(bounds.center(), r, 0.0, std::f32::consts::TAU) {
+                            window.paint_path(path, v3::surface_3());
+                        }
+                        if progress > 0.0 {
+                            let sweep = progress.clamp(0.0, 1.0) * std::f32::consts::TAU;
+                            if let Some(path) = ring_arc(bounds.center(), r, 0.0, sweep) {
+                                window.paint_path(path, v3::accent());
+                            }
+                        }
+                    },
+                )
+                .size_full(),
             )
             .child(
-                Button::new("todos-add")
-                    .label(add_label)
-                    .primary()
-                    .compact()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.add_todo_from_input(window, cx)
-                    })),
-            );
-
-        let mut list = div()
-            .id("mvp-todos-list")
-            .flex_1()
-            .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .overflow_y_scrollbar();
-        if todos.is_empty() {
-            list = list.child(
                 div()
-                    .flex()
-                    .justify_center()
-                    .pt_4()
-                    .text_sm()
-                    .line_height(rems(1.45))
-                    .text_color(muted_foreground)
-                    .child(empty_label),
-            );
-        }
-        for todo in todos {
-            let id = todo.id;
-            let completed = todo.completed;
-            list = list.child(
-                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .flex_shrink_0()
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded_md()
-                    .border_1()
-                    .border_color(border)
-                    .bg(background)
+                    .justify_center()
+                    .font_family(v3::serif_font())
+                    .text_size(px(12.5))
+                    .line_height(px(12.5))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink())
+                    .child(format!("{done}/{total}")),
+            );
+
+        let subtitle = if total == 0 {
+            self.i18n.t("todos.progress.none")
+        } else if done == total {
+            self.i18n.t("todos.progress.all_done")
+        } else {
+            let remaining_text = remaining.to_string();
+            self.i18n.tf("todos.progress.left", &[("n", &remaining_text)])
+        };
+        let progress_card = div()
+            .flex()
+            .items_center()
+            .gap(px(11.0))
+            .w_full()
+            .h(px(60.0))
+            .pt(px(10.0))
+            .pb(px(10.0))
+            .pl(px(11.0))
+            .pr(px(12.0))
+            .mb(px(10.0))
+            .rounded(px(15.0))
+            .bg(v3::surface())
+            .border_1()
+            .border_color(v3::line())
+            .shadow(v3::shadow_card())
+            .child(ring)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
                     .child(
-                        Checkbox::new(SharedString::from(format!("mvp-todo-check-{id}")))
-                            .checked(completed)
-                            .accessibility_label(todo.title.clone())
-                            .on_click(cx.listener(
-                                move |this, checked: &bool, _window, cx| {
-                                    this.toggle_todo(id, *checked, cx)
-                                },
-                            )),
+                        div()
+                            .flex()
+                            .items_center()
+                            .text_size(px(12.5))
+                            .line_height(px(16.25))
+                            .font_weight(FontWeight(650.0))
+                            .text_color(v3::ink())
+                            .child(self.i18n.t("todos.progress.done"))
+                            .child(
+                                div()
+                                    .ml(px(4.0))
+                                    .font_family(v3::serif_font())
+                                    .text_size(px(14.0))
+                                    .line_height(px(17.5))
+                                    .font_weight(FontWeight(600.0))
+                                    .text_color(v3::accent_strong())
+                                    .child(format!("{done}")),
+                            )
+                            .child(div().ml(px(3.0)).child(format!("/ {total}"))),
                     )
                     .child(
                         div()
-                            .id(SharedString::from(format!("mvp-todo-title-{id}")))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .cursor_pointer()
-                            .text_sm()
-                            .line_height(rems(1.4))
-                            .truncate()
-                            .text_color(if completed {
-                                muted_foreground
-                            } else {
-                                foreground
-                            })
-                            .when(completed, |el| el.line_through())
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, _window, cx| {
-                                    this.toggle_todo(id, !completed, cx)
-                                },
-                            ))
-                            .child(todo.title),
-                    )
-                    .child(self.render_action_bar(
-                        ActionCtx::Todo,
-                        Some(id),
-                        width,
-                        cx,
-                    )),
+                            .mt(px(2.0))
+                            .text_size(px(10.5))
+                            .line_height(px(14.7))
+                            .text_color(v3::ink_3())
+                            .child(subtitle),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(25.0))
+                    .px(px(8.0))
+                    .rounded(px(999.0))
+                    .bg(v3::surface_2())
+                    .border_1()
+                    .border_color(v3::line())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .text_size(px(10.5))
+                    .line_height(px(15.0))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink_2())
+                    .child(format!("{percent}%")),
             );
+
+        let has_input = !self.todo_input.read(cx).value().trim().is_empty();
+        let send_btn = div()
+            .id("todo-add-send")
+            .size(px(30.0))
+            .rounded(px(9.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .bg(if has_input {
+                v3::accent()
+            } else {
+                v3::surface_3()
+            })
+            .text_color(if has_input {
+                v3::accent_ink()
+            } else {
+                v3::ink_4()
+            })
+            .when(has_input, |el| el.shadow(v3::shadow_small()))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.add_todo_from_input(window, cx)
+            }))
+            .child(action_icon("arrow-up").size(px(15.0)));
+        let quick_add = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .w_full()
+            .h(px(44.0))
+            .pl(px(9.0))
+            .pr(px(6.0))
+            .mb(px(14.0))
+            .rounded(px(14.0))
+            .bg(v3::surface())
+            .border_1()
+            .border_dashed()
+            .border_color(v3::line_strong())
+            .child(
+                div()
+                    .id("todo-add-plus")
+                    .size(px(24.0))
+                    .rounded(px(8.0))
+                    .bg(v3::accent_soft())
+                    .text_color(v3::accent_strong())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.todo_input
+                            .update(cx, |state, cx| state.focus(window, cx));
+                    }))
+                    .child(action_icon("plus").size(px(13.0))),
+            )
+            .child(
+                div().flex_1().min_w(px(0.0)).flex().items_center().child(
+                    Input::new(&self.todo_input)
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full()
+                        .h(px(24.0))
+                        .px(px(0.0))
+                        .py(px(0.0))
+                        .text_size(px(12.5))
+                        .line_height(px(18.75))
+                        .text_color(v3::ink()),
+                ),
+            )
+            .child(send_btn);
+
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .pt(px(2.0))
+            .px(px(12.0))
+            .pb(px(12.0))
+            .child(head)
+            .child(progress_card)
+            .child(quick_add);
+
+        if todos.is_empty() {
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .pt(px(60.0))
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .size(px(52.0))
+                            .rounded(px(16.0))
+                            .bg(v3::surface())
+                            .border_1()
+                            .border_color(v3::line())
+                            .shadow(v3::shadow_card())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(v3::ink_3())
+                            .child(action_icon("todo").size(px(24.0))),
+                    )
+                    .child(
+                        div()
+                            .font_family(v3::serif_font())
+                            .text_size(px(17.0))
+                            .line_height(px(22.0))
+                            .font_weight(FontWeight(600.0))
+                            .text_color(v3::ink())
+                            .child(self.i18n.t("todos.empty_title")),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(260.0))
+                            .text_center()
+                            .text_size(px(11.5))
+                            .line_height(px(18.0))
+                            .text_color(v3::ink_3())
+                            .child(self.i18n.t("todos.empty_desc")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .line_height(px(15.0))
+                            .text_color(v3::ink_4())
+                            .child(self.i18n.t("todos.empty_hint")),
+                    ),
+            );
+        } else {
+            let mut buckets: [(v3::TodoGroup, Vec<Todo>); 4] = [
+                (v3::TodoGroup::Today, Vec::new()),
+                (v3::TodoGroup::Tomorrow, Vec::new()),
+                (v3::TodoGroup::Later, Vec::new()),
+                (v3::TodoGroup::Done, Vec::new()),
+            ];
+            for todo in &todos {
+                let group = v3::todo_group(todo, &today, &tomorrow);
+                let idx = match group {
+                    v3::TodoGroup::Today => 0,
+                    v3::TodoGroup::Tomorrow => 1,
+                    v3::TodoGroup::Later => 2,
+                    v3::TodoGroup::Done => 3,
+                };
+                buckets[idx].1.push(todo.clone());
+            }
+            for (group, items) in buckets {
+                if items.is_empty() {
+                    continue;
+                }
+                let is_done_group = group == v3::TodoGroup::Done;
+                let group_label = self.i18n.t(group.label_key());
+                let count = items.len().to_string();
+                let header = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .h(px(21.8))
+                    .px(px(2.0))
+                    .pb(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .line_height(px(14.7))
+                            .font_weight(FontWeight(700.0))
+                            .text_color(v3::ink_3())
+                            .child(group_label),
+                    )
+                    .child(div().flex_1().h(px(1.0)).bg(v3::line()))
+                    .child(
+                        div()
+                            .font_family(v3::mono_font())
+                            .text_size(px(10.0))
+                            .line_height(px(15.0))
+                            .font_weight(FontWeight(600.0))
+                            .text_color(v3::ink_3())
+                            .child(count),
+                    )
+                    .when(is_done_group, |el| {
+                        el.child(action_icon("chevron").size(px(12.0)).text_color(v3::ink_3()))
+                    });
+                let mut list = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .p(px(4.0))
+                    .rounded(px(16.0));
+                if is_done_group {
+                    list = list.bg(transparent_black()).p(px(2.0));
+                } else {
+                    list = list
+                        .bg(v3::surface())
+                        .border_1()
+                        .border_color(v3::line())
+                        .shadow(v3::shadow_card());
+                }
+                for (index, todo) in items.iter().enumerate() {
+                    let todo_id = todo.id;
+                    let completed = todo.completed;
+                    let now_urgent = v3::due_is_urgent(todo.due_at.as_deref(), &today) && !completed;
+                    let source_title = todo
+                        .source_note_id
+                        .and_then(|src_id| {
+                            self.notes
+                                .iter()
+                                .find(|note| note.id == src_id)
+                                .map(|note| {
+                                    if note.title.trim().is_empty() {
+                                        untitled.clone()
+                                    } else {
+                                        note.title.clone()
+                                    }
+                                })
+                        });
+                    let source_id = todo.source_note_id;
+                    let check_id = SharedString::from(format!("todo-check-{todo_id}"));
+                    let check_box = div()
+                        .id(check_id)
+                        .size(px(20.0))
+                        .mt(px(1.0))
+                        .flex_shrink_0()
+                        .rounded(px(999.0))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(completed, |el| {
+                            el.bg(v3::sage())
+                                .border(px(1.6))
+                                .border_color(v3::sage())
+                                .text_color(v3::surface())
+                        })
+                        .when(!completed, |el| {
+                            el.bg(transparent_black())
+                                .border(px(1.6))
+                                .border_color(v3::ink_4())
+                                .hover(|s| s.border_color(v3::accent()).bg(v3::accent_soft()))
+                        })
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.toggle_todo(todo_id, !completed, cx)
+                        }))
+                        .when(completed, |el| el.child(action_icon("check").size(px(12.0))));
+
+                    let title = div()
+                        .font_family(v3::ui_font())
+                        .text_size(px(13.0))
+                        .line_height(px(19.76))
+                        .font_weight(FontWeight(500.0))
+                        .text_color(if completed { v3::ink_3() } else { v3::ink() })
+                        .when(completed, |el| el.line_through())
+                        .child(todo.title.clone());
+
+                    let mut meta: Option<AnyElement> = None;
+                    let mut chips = div().flex().items_center().flex_wrap().gap(px(7.0)).mt(px(5.0));
+                    let mut has_meta = false;
+                    if let Some(due) = todo.due_at.as_deref() {
+                        let date = v3::due_date(due);
+                        if date <= today.as_str() {
+                            has_meta = true;
+                            let time = v3::due_time(due).to_string();
+                            chips = chips.child(
+                                div()
+                                    .h(px(19.0))
+                                    .px(px(6.0))
+                                    .rounded(px(6.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .text_size(px(10.0))
+                                    .line_height(px(10.0))
+                                    .font_weight(FontWeight(600.0))
+                                    .when(now_urgent, |el| {
+                                        el.bg(v3::accent_soft()).text_color(v3::accent_strong())
+                                    })
+                                    .when(!now_urgent, |el| {
+                                        el.bg(v3::surface_2())
+                                            .border_1()
+                                            .border_color(v3::line())
+                                            .text_color(v3::ink_3())
+                                    })
+                                    .child(action_icon("clock").size(px(10.5)))
+                                    .child(time),
+                            );
+                        }
+                    }
+                    if todo.priority == "high" {
+                        has_meta = true;
+                        chips = chips.child(
+                            div()
+                                .h(px(19.0))
+                                .px(px(6.0))
+                                .rounded(px(6.0))
+                                .bg(v3::danger_soft())
+                                .text_color(v3::danger())
+                                .flex()
+                                .items_center()
+                                .gap(px(3.0))
+                                .text_size(px(10.0))
+                                .line_height(px(10.0))
+                                .font_weight(FontWeight(600.0))
+                                .child(action_icon("flag").size(px(10.5)))
+                                .child(self.i18n.t("todos.flag.high")),
+                        );
+                    }
+                    if completed {
+                        has_meta = true;
+                        chips = chips.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(3.0))
+                                .text_size(px(10.0))
+                                .line_height(px(15.0))
+                                .text_color(v3::ink_3())
+                                .child(self.i18n.t("todos.completed")),
+                        );
+                    }
+                    if let Some(title_text) = source_title {
+                        has_meta = true;
+                        let mut chip = div()
+                            .id(SharedString::from(format!("todo-source-{todo_id}")))
+                            .h(px(19.0))
+                            .px(px(6.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_dashed()
+                            .border_color(v3::line_strong())
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
+                            .text_size(px(10.0))
+                            .line_height(px(10.0))
+                            .font_weight(FontWeight(600.0))
+                            .text_color(v3::ink_2())
+                            .child(action_icon("note").size(px(10.5)))
+                            .child(
+                                div()
+                                    .max_w(px(112.0))
+                                    .truncate()
+                                    .child(title_text),
+                            );
+                        if let Some(src_id) = source_id {
+                            chip = chip.cursor_pointer().on_click(cx.listener(
+                                move |this, _: &ClickEvent, window, cx| {
+                                    this.open_note_editor(src_id, window, cx)
+                                },
+                            ));
+                        }
+                        chips = chips.child(chip);
+                    }
+                    if has_meta {
+                        meta = Some(chips.into_any_element());
+                    }
+                    let mut main_col = div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(title);
+                    if let Some(meta) = meta {
+                        main_col = main_col.child(meta);
+                    }
+                    let todo_actions =
+                        self.render_action_bar(ActionCtx::Todo, Some(todo_id), width, cx);
+                    let mut item = div()
+                        .relative()
+                        .flex()
+                        .items_start()
+                        .gap(px(9.0))
+                        .w_full()
+                        .pt(px(9.0))
+                        .pb(px(9.0))
+                        .pl(px(8.0))
+                        .pr(px(6.0))
+                        .rounded(px(12.0));
+                    if index > 0 {
+                        item = item.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(px(37.0))
+                                .right(px(10.0))
+                                .h(px(1.0))
+                                .bg(v3::line()),
+                        );
+                    }
+                    item = item.child(check_box).child(main_col).child(todo_actions);
+                    list = list.child(item);
+                }
+                page = page.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .mb(px(13.0))
+                        .child(header)
+                        .child(list),
+                );
+            }
         }
 
         div()
+            .id("todos-scroll")
             .flex_1()
-            .min_h(px(0.))
+            .min_h(px(0.0))
+            .w_full()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(top)
-            .child(add_row)
-            .child(list)
+            .overflow_y_scrollbar()
+            .child(page)
             .into_any_element()
     }
 
     #[cfg(feature = "gpui-component-ui")]
     fn render_settings(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let background = cx.theme().background;
-        let border = cx.theme().border;
-        let muted_foreground = cx.theme().muted_foreground;
-        let primary = cx.theme().primary;
-        let danger = cx.theme().danger;
-        let locale = self.i18n.locale();
-        let theme_name = self.theme_name.clone();
-        let hotkey_binding = self.hotkey_binding.clone();
-        let hotkey_error = self.hotkey_error.clone();
-        let hotkey_saved = self.hotkey_saved_notice;
-        let font_size = self.font_size;
-        let font_family = self.font_family.clone();
-        let opacity_percent = self.opacity_percent;
-        let debug_enabled = self.debug_terminal_enabled;
-        let debug_forced = self.debug_terminal_forced;
-        let pinned = self.pinned;
-        let snap_enabled = self.snap_enabled;
-        let font_family_label = self.i18n.t("settings.font_family");
-        let font_default_label = self.i18n.t("settings.font.default");
-        let font_serif_label = self.i18n.t("settings.font.serif");
-        let font_mono_label = self.i18n.t("settings.font.mono");
-        let font_family_hint = self.i18n.t("settings.font_family.hint");
-        let pinned_label = self.i18n.t("settings.pinned");
-        let pinned_hint = self.i18n.t("settings.pinned.hint");
-        let snap_label = self.i18n.t("settings.snap");
-        let snap_hint = self.i18n.t("settings.snap.hint");
-
-        let appearance_label = self.i18n.t("settings.appearance");
-        let language_label = self.i18n.t("settings.language");
-        let theme_label = self.i18n.t("settings.theme");
-        let font_label = self.i18n.t("settings.font_size");
-        let opacity_label = self.i18n.t("settings.opacity");
-        let general_label = self.i18n.t("settings.general");
-        let debug_label = self.i18n.t("settings.debug_terminal");
-        let debug_hint = self.i18n.t("settings.debug_terminal.hint");
-        let debug_cli_hint = self.i18n.t("settings.debug_terminal.cli_hint");
-        let autostart_label = self.i18n.t("settings.autostart");
-        let hotkey_label = self.i18n.t("settings.hotkey");
-        let apply_label = self.i18n.t("settings.hotkey.apply");
-        let hotkey_hint = self
-            .i18n
-            .tf("settings.hotkey.hint", &[("binding", &hotkey_binding)]);
-        let data_label = self.i18n.t("settings.data");
-        let backup_label = self.i18n.t("settings.backup");
-        let export_label = self.i18n.t("settings.export");
-        let restore_label = self.i18n.t("settings.restore");
-        let backup_startup_label = self.i18n.t("settings.backup.startup");
-        let backup_daily_label = self.i18n.t("settings.backup.daily");
-        let autostart_enabled = self.autostart_enabled;
-        let autostart_error = self.report.autostart.error.clone();
-        let backup_on_startup = self.backup_on_startup;
-        let backup_daily = self.backup_daily;
-        let data_notice = self.data_notice.clone();
-        let data_error = self.data_error.clone();
-
-        let card = || {
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_3()
-                .rounded_lg()
-                .border_1()
-                .border_color(border)
-                .bg(background)
-                .shadow_xs()
-        };
-        let card_title = |label: String| {
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .line_height(rems(1.3))
-                .child(label)
-        };
-        let row_label = |label: String| {
-            div()
-                .text_xs()
-                .text_color(muted_foreground)
-                .line_height(rems(1.35))
-                .child(label)
-        };
-
-        let light_active = theme_name == "light";
-        let dark_active = theme_name == "dark";
-        let system_active = theme_name == "system";
-        let lang_row = div()
+        let actions = self.render_action_bar(ActionCtx::Settings, None, width, cx);
+        let back_button = div()
+            .id("settings-back")
+            .size(px(30.0))
+            .rounded(px(9.0))
             .flex()
             .items_center()
-            .justify_between()
-            .gap_2()
-            .child(row_label(language_label))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        Button::new("settings-lang-zh")
-                            .label(self.i18n.t("lang.zh"))
-                            .compact()
-                            .when(locale == Locale::ZhCn, |button| button.primary())
-                            .when(locale != Locale::ZhCn, |button| button.ghost())
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.set_locale(Locale::ZhCn, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("settings-lang-en")
-                            .label(self.i18n.t("lang.en"))
-                            .compact()
-                            .when(locale == Locale::En, |button| button.primary())
-                            .when(locale != Locale::En, |button| button.ghost())
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.set_locale(Locale::En, window, cx)
-                            })),
-                    ),
-            );
-        let theme_row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(row_label(theme_label))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        Button::new("settings-theme-light")
-                            .label(self.i18n.t("theme.light"))
-                            .compact()
-                            .when(light_active, |button| button.primary())
-                            .when(!light_active, |button| button.ghost())
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.set_theme("light", cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("settings-theme-dark")
-                            .label(self.i18n.t("theme.dark"))
-                            .compact()
-                            .when(dark_active, |button| button.primary())
-                            .when(!dark_active, |button| button.ghost())
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.set_theme("dark", cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("settings-theme-system")
-                            .label(self.i18n.t("theme.system"))
-                            .compact()
-                            .when(system_active, |button| button.primary())
-                            .when(!system_active, |button| button.ghost())
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.set_theme("system", cx)
-                            })),
-                    ),
-            );
-
-        let mut font_row = div().flex().flex_wrap().items_center().gap_1();
-        for option in FONT_SIZE_OPTIONS {
-            let name = match option {
-                13 => self.i18n.t("settings.font.small"),
-                14 => self.i18n.t("settings.font.medium"),
-                16 => self.i18n.t("settings.font.large"),
-                _ => self.i18n.t("settings.font.xlarge"),
-            };
-            let active = option == font_size;
-            font_row = font_row.child(
-                Button::new(SharedString::from(format!("settings-font-{option}")))
-                    .label(format!("{name} {option}"))
-                    .compact()
-                    .when(active, |button| button.primary())
-                    .when(!active, |button| button.ghost())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.set_font_size(option, window, cx)
-                    })),
-            );
-        }
-        let mut family_row = div().flex().flex_wrap().items_center().gap_1();
-        for (family, label) in [
-            ("default", font_default_label),
-            ("serif", font_serif_label),
-            ("mono", font_mono_label),
-        ] {
-            let active = font_family == family;
-            family_row = family_row.child(
-                Button::new(SharedString::from(format!("settings-family-{family}")))
-                    .label(label)
-                    .compact()
-                    .when(active, |button| button.primary())
-                    .when(!active, |button| button.ghost())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_font_family(family, cx)
-                    })),
-            );
-        }
-        let font_family_block = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(row_label(font_family_label))
-            .child(family_row)
-            .child(row_label(font_family_hint));
-        let font_block = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(row_label(font_label))
-            .child(font_row);
-
-        let opacity_block = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(row_label(opacity_label))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(rems(1.35))
-                            .child(format!("{opacity_percent}%")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted_foreground)
-                            .child("70%"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(Slider::new(&self.opacity_slider).w_full()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted_foreground)
-                            .child("100%"),
-                    ),
-            );
-
-        let appearance_card = card()
-            .child(card_title(appearance_label))
-            .child(lang_row)
-            .child(theme_row)
-            .child(font_block)
-            .child(font_family_block)
-            .child(opacity_block);
-
-        let mut general_card = card()
-            .child(card_title(general_label))
-            .child(
-                Checkbox::new("settings-debug-terminal")
-                    .checked(debug_enabled)
-                    .label(debug_label)
-                    .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                        this.set_debug_terminal(*checked, cx)
-                    })),
-            )
-            .child(row_label(debug_hint));
-        if debug_forced {
-            general_card = general_card.child(
-                div()
-                    .text_xs()
-                    .text_color(primary)
-                    .line_height(rems(1.35))
-                    .child(debug_cli_hint),
-            );
-        }
-        general_card = general_card.child(
-            Checkbox::new("settings-autostart")
-                .checked(autostart_enabled)
-                .label(autostart_label)
-                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                    this.set_autostart(*checked, cx)
-                })),
-        );
-        if let Some(err) = autostart_error {
-            general_card = general_card.child(
-                div()
-                    .text_xs()
-                    .text_color(danger)
-                    .line_height(rems(1.35))
-                    .child(
-                        self.i18n
-                            .tf("settings.autostart.error", &[("error", &err)]),
-                    ),
-            );
-        }
-        general_card = general_card
-            .child(
-                Checkbox::new("settings-pinned")
-                    .checked(pinned)
-                    .label(pinned_label)
-                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                        this.set_pinned(*checked, window, cx)
-                    })),
-            )
-            .child(row_label(pinned_hint))
-            .child(
-                Checkbox::new("settings-snap")
-                    .checked(snap_enabled)
-                    .label(snap_label)
-                    .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                        this.set_snap_enabled(*checked, cx)
-                    })),
-            )
-            .child(row_label(snap_hint));
-
-        let mut hotkey_card = card()
-            .child(card_title(hotkey_label))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(Input::new(&self.hotkey_input).w_full()),
-                    )
-                    .child(
-                        Button::new("settings-hotkey-apply")
-                            .label(apply_label)
-                            .primary()
-                            .compact()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.apply_hotkey_from_input(window, cx)
-                            })),
-                    ),
-            )
-            .child(row_label(hotkey_hint));
-        if let Some(err) = hotkey_error {
-            hotkey_card = hotkey_card.child(
-                div()
-                    .text_xs()
-                    .text_color(danger)
-                    .line_height(rems(1.35))
-                    .child(self.i18n.tf("settings.hotkey.error", &[("error", &err)])),
-            );
-        } else if hotkey_saved {
-            hotkey_card = hotkey_card.child(
-                div()
-                    .text_xs()
-                    .text_color(primary)
-                    .line_height(rems(1.35))
-                    .child(self.i18n.t("settings.hotkey.saved")),
-            );
-        }
-
-        let mut data_card = card()
-            .child(card_title(data_label))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Button::new("settings-backup")
-                            .label(backup_label)
-                            .secondary()
-                            .compact()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.run_backup(cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("settings-export")
-                            .label(export_label)
-                            .secondary()
-                            .compact()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.run_export(cx)
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Button::new("settings-restore")
-                            .label(restore_label)
-                            .secondary()
-                            .compact()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.data_error = None;
-                                this.restore_dialog_open = true;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                Checkbox::new("settings-backup-startup")
-                    .checked(backup_on_startup)
-                    .label(backup_startup_label)
-                    .on_click(cx.listener(
-                        move |this, checked: &bool, _window, cx| {
-                            this.set_backup_schedule(*checked, backup_daily, cx)
-                        },
-                    )),
-            )
-            .child(
-                Checkbox::new("settings-backup-daily")
-                    .checked(backup_daily)
-                    .label(backup_daily_label)
-                    .on_click(cx.listener(
-                        move |this, checked: &bool, _window, cx| {
-                            this.set_backup_schedule(backup_on_startup, *checked, cx)
-                        },
-                    )),
-            );
-        if let Some(notice) = data_notice {
-            data_card = data_card.child(
-                div()
-                    .text_xs()
-                    .text_color(primary)
-                    .line_height(rems(1.35))
-                    .child(notice),
-            );
-        }
-        if let Some(err) = data_error {
-            data_card = data_card.child(
-                div()
-                    .text_xs()
-                    .text_color(danger)
-                    .line_height(rems(1.35))
-                    .child(err),
-            );
-        }
-
-        let top = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
+            .justify_center()
             .flex_shrink_0()
+            .cursor_pointer()
+            .text_color(v3::ink_2())
+            .hover(|s| s.bg(v3::surface_2()).text_color(v3::ink()))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                let target = this.settings_return_tab;
+                this.set_tab(target, cx)
+            }))
+            .child(action_icon("back").size(px(16.0)));
+        let subhead = div()
+            .h(px(46.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .pt(px(2.0))
+            .pl(px(8.0))
+            .pr(px(10.0))
+            .child(back_button)
             .child(
                 div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(rems(1.2))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .pl(px(2.0))
+                    .text_size(px(12.0))
+                    .line_height(px(18.0))
+                    .font_weight(FontWeight(650.0))
+                    .text_color(v3::ink())
                     .child(self.i18n.t("settings.heading")),
             )
-            .child(self.render_action_bar(ActionCtx::Settings, None, width, cx));
-
-        div()
-            .flex_1()
-            .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(top)
+            .child(actions)
             .child(
                 div()
-                    .id("mvp-settings-scroll")
+                    .h(px(22.0))
+                    .px(px(8.0))
+                    .mr(px(4.0))
+                    .rounded(px(999.0))
+                    .bg(v3::surface_2())
+                    .border_1()
+                    .border_color(v3::line())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .font_family(v3::mono_font())
+                    .text_size(px(9.5))
+                    .line_height(px(14.25))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink_3())
+                    .child("v0.1"),
+            );
+
+        // --- 1. Appearance: theme tiles ---
+        let mut theme_grid = div().flex().items_start().gap(px(8.0)).w_full();
+        let themes: [(&str, &str, &str); 3] = [
+            ("light", "settings.theme.light", "sun"),
+            ("dark", "settings.theme.dark", "moon"),
+            ("system", "theme.system", "monitor"),
+        ];
+        for (theme_key, label_key, icon_name) in themes {
+            let active = self.theme_name == theme_key;
+            let label = self.i18n.t(label_key);
+            let mut preview = div()
+                .w_full()
+                .h(px(54.0))
+                .rounded(px(9.0))
+                .border_1()
+                .border_color(rgba(0x281E0F1A))
+                .overflow_hidden()
+                .flex()
+                .flex_col();
+            let (bar_bg, bar_border, dot, pill, body_bg, line1, line2) = match theme_key {
+                "light" => (
+                    rgb(0xFFFCF7),
+                    rgba(0x382C1C14),
+                    rgb(0xC44A25),
+                    rgb(0xD8CFC0),
+                    rgb(0xF4EFE5),
+                    rgb(0xC44A25),
+                    rgb(0x4A4338),
+                ),
+                "dark" => (
+                    rgb(0x22231F),
+                    rgba(0xF6EEE012),
+                    rgb(0xF07A52),
+                    rgb(0x4B4A43),
+                    rgb(0x191A18),
+                    rgb(0xF07A52),
+                    rgb(0xD9D3C6),
+                ),
+                _ => (
+                    rgb(0xF4EFE5),
+                    rgba(0x382C1C14),
+                    rgb(0xC44A25),
+                    rgb(0xD8CFC0),
+                    rgb(0x191A18),
+                    rgb(0xF07A52),
+                    rgb(0xD9D3C6),
+                ),
+            };
+            if theme_key == "system" {
+                preview = preview.child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h_full()
+                        .bg(rgb(0xF4EFE5))
+                        .child(div().absolute().top_0().right_0().w(relative(0.5)).h_full().bg(rgb(0x191A18)))
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(7.0))
+                                .left(px(7.0))
+                                .right(px(7.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .w(relative(0.68))
+                                        .h(px(4.0))
+                                        .rounded(px(2.0))
+                                        .bg(rgb(0xC44A25)),
+                                )
+                                .child(
+                                    div()
+                                        .w(relative(0.86))
+                                        .h(px(3.0))
+                                        .rounded(px(1.5))
+                                        .bg(rgba(0x4A4338CC)),
+                                )
+                                .child(
+                                    div()
+                                        .w(relative(0.46))
+                                        .h(px(3.0))
+                                        .rounded(px(1.5))
+                                        .bg(rgba(0x4A4338CC)),
+                                ),
+                        ),
+                );
+            } else {
+                preview = preview
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(13.0))
+                            .px(px(6.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
+                            .bg(bar_bg)
+                            .border_b_1()
+                            .border_color(bar_border)
+                            .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(0.85))
+                            .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(0.85))
+                            .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(0.85))
+                            .child(div().flex_1())
+                            .child(div().w(px(12.0)).h(px(3.0)).rounded(px(1.5)).bg(pill)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .w_full()
+                            .bg(body_bg)
+                            .pt(px(7.0))
+                            .px(px(7.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .w(relative(0.62))
+                                    .h(px(4.0))
+                                    .rounded(px(2.0))
+                                    .bg(line1),
+                            )
+                            .child(
+                                div()
+                                    .w(relative(0.86))
+                                    .h(px(3.0))
+                                    .rounded(px(1.5))
+                                    .bg(line2)
+                                    .opacity(0.65),
+                            )
+                            .child(
+                                div()
+                                    .w(relative(0.44))
+                                    .h(px(3.0))
+                                    .rounded(px(1.5))
+                                    .bg(line2)
+                                    .opacity(0.65),
+                            ),
+                    );
+            }
+            let mut tile = div()
+                .id(SharedString::from(format!("theme-tile-{theme_key}")))
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(85.5))
+                .pt(px(5.0))
+                .px(px(5.0))
+                .pb(px(7.0))
+                .rounded(px(13.0))
+                .bg(v3::surface())
+                .border(px(1.5))
+                .border_color(if active {
+                    v3::accent()
+                } else {
+                    v3::line()
+                })
+                .shadow(if active {
+                    vec![gpui::BoxShadow::new(px(0.), px(0.), v3::accent_soft().into())
+                        .blur_radius(px(0.))
+                        .spread_radius(px(3.))]
+                } else {
+                    v3::shadow_small()
+                })
+                .cursor_pointer()
+                .when(!active, |el| el.hover(|s| s.border_color(v3::line_strong())))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.set_theme(theme_key, cx)
+                }))
+                .child(preview)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(4.0))
+                        .mt(px(6.0))
+                        .h(px(10.5))
+                        .text_size(px(10.5))
+                        .line_height(px(10.5))
+                        .font_weight(FontWeight(650.0))
+                        .text_color(if active { v3::ink() } else { v3::ink_2() })
+                        .child(
+                            action_icon(icon_name)
+                                .size(px(11.5))
+                                .text_color(if active { v3::ink() } else { v3::ink_2() }),
+                        )
+                        .child(label),
+                );
+            if active {
+                tile = tile.child(
+                    div()
+                        .absolute()
+                        .top(px(-6.0))
+                        .right(px(-6.0))
+                        .size(px(17.0))
+                        .rounded(px(999.0))
+                        .bg(v3::accent())
+                        .text_color(v3::accent_ink())
+                        .border_2()
+                        .border_color(v3::bg())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .shadow(v3::shadow_badge())
+                        .child(action_icon("check").size(px(9.0))),
+                );
+            }
+            theme_grid = theme_grid.child(tile);
+        }
+        let appearance_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .mb(px(15.0))
+            .child(v3_group_label(self.i18n.t("settings.appearance")))
+            .child(theme_grid);
+
+        // --- 2. Language ---
+        let locale = self.i18n.locale();
+        let mut lang_seg = div()
+            .flex()
+            .items_center()
+            .gap(px(1.0))
+            .p(px(2.0))
+            .rounded(px(9.0))
+            .bg(v3::surface_2())
+            .border_1()
+            .border_color(v3::line())
+            .flex_shrink_0();
+        for (loc, label_key) in [
+            (Locale::ZhCn, "settings.lang.zh"),
+            (Locale::En, "settings.lang.en"),
+        ] {
+            let active = locale == loc;
+            lang_seg = lang_seg.child(
+                div()
+                    .id(SharedString::from(format!("lang-seg-{}", loc.code())))
+                    .h(px(25.0))
+                    .px(px(9.0))
+                    .rounded(px(7.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_size(px(10.5))
+                    .line_height(px(15.75))
+                    .font_weight(FontWeight(650.0))
+                    .text_color(if active { v3::ink() } else { v3::ink_2() })
+                    .when(active, |el| el.bg(v3::surface()).shadow(v3::shadow_raised()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.set_locale(loc, window, cx)
+                    }))
+                    .child(self.i18n.t(label_key)),
+            );
+        }
+        let lang_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .mb(px(15.0))
+            .child(v3_group_label(self.i18n.t("settings.language.group")))
+            .child(v3_set_card(vec![v3_set_row(
+                "globe",
+                false,
+                self.i18n.t("settings.language.title"),
+                self.i18n.t("settings.language.desc"),
+                lang_seg.into_any_element(),
+                false,
+            )]));
+
+        // --- 3. Reading & opacity ---
+        let font_family = self.font_family.clone();
+        let mut font_seg = div()
+            .flex()
+            .items_center()
+            .gap(px(1.0))
+            .p(px(2.0))
+            .w(px(116.0))
+            .h(px(31.0))
+            .rounded(px(9.0))
+            .bg(v3::surface_2())
+            .border_1()
+            .border_color(v3::line())
+            .flex_shrink_0();
+        for (family, label_key) in [
+            ("default", "settings.font.default"),
+            ("serif", "settings.font.serif"),
+            ("mono", "settings.font.mono"),
+        ] {
+            let active = font_family == family;
+            font_seg = font_seg.child(
+                div()
+                    .id(SharedString::from(format!("font-seg-{family}")))
                     .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.settings_scroll)
-                    .scrollbar(&self.settings_scroll, ScrollbarAxis::Vertical)
+                    .min_w(px(0.0))
+                    .h(px(25.0))
+                    .rounded(px(7.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_size(px(10.0))
+                    .line_height(px(15.0))
+                    .font_weight(FontWeight(650.0))
+                    .text_color(if active { v3::ink() } else { v3::ink_2() })
+                    .when(active, |el| el.bg(v3::surface()).shadow(v3::shadow_raised()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_font_family(family, cx)
+                    }))
+                    .child(self.i18n.t(label_key)),
+            );
+        }
+        let font_size_slider = self.render_v3_slider(SliderKind::FontSize, self.font_size, cx);
+        let font_size_value = div()
+            .w(px(34.0))
+            .text_right()
+            .font_family(v3::mono_font())
+            .text_size(px(9.5))
+            .line_height(px(14.25))
+            .font_weight(FontWeight(700.0))
+            .text_color(v3::ink_2())
+            .child(format!("{} px", self.font_size));
+        let font_size_control = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .flex_shrink_0()
+            .child(font_size_slider)
+            .child(font_size_value)
+            .into_any_element();
+
+        let opacity_slider = self.render_v3_slider(SliderKind::Opacity, self.opacity_percent, cx);
+        let opacity_value = div()
+            .w(px(34.0))
+            .text_right()
+            .font_family(v3::mono_font())
+            .text_size(px(9.5))
+            .line_height(px(14.25))
+            .font_weight(FontWeight(700.0))
+            .text_color(v3::ink_2())
+            .child(format!("{}%", self.opacity_percent));
+        let opacity_control = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .flex_shrink_0()
+            .child(opacity_slider)
+            .child(opacity_value)
+            .into_any_element();
+
+        let preview_text = self.i18n.t("settings.preview.text");
+        let preview_size = self.font_size as f32;
+        let preview = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .w_full()
+            .mt(px(2.0))
+            .mb(px(4.0))
+            .px(px(11.0))
+            .py(px(9.0))
+            .rounded(px(10.0))
+            .bg(v3::surface_2())
+            .border_1()
+            .border_dashed()
+            .border_color(v3::line())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .font_family(reading_font_family(&self.font_family))
+                    .text_size(px(preview_size))
+                    .line_height(px(preview_size * 1.55))
+                    .text_color(v3::ink_2())
+                    .child(preview_text),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_family(v3::mono_font())
+                    .text_size(px(8.5))
+                    .line_height(px(12.75))
+                    .text_color(v3::ink_3())
+                    .child(self.i18n.t("settings.preview.tag")),
+            );
+
+        let reading_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .mb(px(15.0))
+            .child(v3_group_label(self.i18n.t("settings.reading")))
+            .child(v3_set_card(vec![
+                v3_set_row(
+                    "type",
+                    false,
+                    self.i18n.t("settings.font.family"),
+                    self.i18n.t("settings.font.family.desc"),
+                    font_seg.into_any_element(),
+                    false,
+                ),
+                v3_set_row(
+                    "note",
+                    false,
+                    self.i18n.t("settings.font.size"),
+                    self.i18n.t("settings.font.size.desc"),
+                    font_size_control,
+                    true,
+                ),
+                v3_set_row(
+                    "opacity",
+                    false,
+                    self.i18n.t("settings.opacity"),
+                    self.i18n.t("settings.opacity.desc"),
+                    opacity_control,
+                    true,
+                ),
+                preview.into_any_element(),
+            ]));
+
+        // --- 4. Hotkey ---
+        let mut kbd_row = div().flex().items_center().gap(px(3.0)).flex_shrink_0();
+        let keys = v3::hotkey_keys(&self.hotkey_binding);
+        for key in keys.iter() {
+            kbd_row = kbd_row.child(
+                div()
+                    .h(px(22.0))
+                    .min_w(px(21.0))
+                    .px(px(5.0))
+                    .rounded(px(6.0))
+                    .bg(v3::key_bg())
+                    .border_1()
+                    .border_color(v3::key_line())
+                    .shadow(v3::shadow_key())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .font_family(v3::mono_font())
+                    .text_size(px(9.5))
+                    .line_height(px(9.5))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink_2())
+                    .child(key.clone()),
+            );
+        }
+        let hotkey_control = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .flex_shrink_0()
+            .child(kbd_row)
+            .child(
+                div()
+                    .id("hotkey-edit-toggle")
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(v3::line_strong())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .line_height(px(17.25))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink_2())
+                    .hover(|s| s.bg(v3::surface_2()).text_color(v3::ink()))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.hotkey_edit_open = !this.hotkey_edit_open;
+                        cx.notify();
+                    }))
+                    .child(self.i18n.t("settings.hotkey.edit")),
+            )
+            .into_any_element();
+        let mut hotkey_card_children = vec![v3_set_row(
+            "keyboard",
+            false,
+            self.i18n.t("settings.hotkey.title"),
+            self.i18n.t("settings.hotkey.desc"),
+            hotkey_control,
+            false,
+        )];
+        if self.hotkey_edit_open {
+            let hint_text = if let Some(err) = &self.hotkey_error {
+                self.i18n.tf("settings.hotkey.error", &[("error", err)])
+            } else if self.hotkey_saved_notice {
+                self.i18n.t("settings.hotkey.saved")
+            } else {
+                let binding = self.hotkey_binding.clone();
+                self.i18n
+                    .tf("settings.hotkey.hint", &[("binding", &binding)])
+            };
+            let hint_color = if self.hotkey_error.is_some() {
+                v3::danger()
+            } else if self.hotkey_saved_notice {
+                v3::sage_ink()
+            } else {
+                v3::ink_3()
+            };
+            hotkey_card_children.push(
+                div()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .child(appearance_card)
-                    .child(general_card)
-                    .child(hotkey_card)
-                    .child(data_card),
+                    .gap(px(6.0))
+                    .w_full()
+                    .pt(px(4.0))
+                    .pb(px(11.0))
+                    .border_t_1()
+                    .border_color(v3::line())
+                    .child(
+                        Input::new(&self.hotkey_input)
+                            .w_full()
+                            .h(px(34.0))
+                            .rounded(px(9.0))
+                            .border_1()
+                            .border_color(v3::line())
+                            .bg(v3::surface())
+                            .px(px(10.0))
+                            .text_size(px(12.0))
+                            .line_height(px(18.0))
+                            .text_color(v3::ink()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("hotkey-apply")
+                                    .h(px(29.0))
+                                    .px(px(10.0))
+                                    .rounded(px(8.0))
+                                    .bg(v3::accent())
+                                    .text_color(v3::accent_ink())
+                                    .flex()
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .text_size(px(11.0))
+                                    .line_height(px(15.0))
+                                    .font_weight(FontWeight(650.0))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.apply_hotkey_from_input(window, cx)
+                                    }))
+                                    .child(self.i18n.t("settings.hotkey.apply")),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_size(px(9.5))
+                                    .line_height(px(14.0))
+                                    .text_color(hint_color)
+                                    .child(hint_text),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let hotkey_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .mb(px(15.0))
+            .child(v3_group_label(self.i18n.t("settings.shortcut.group")))
+            .child(v3_set_card(hotkey_card_children));
+
+        // --- 5. Window ---
+        let pin_switch = Self::v3_switch("switch-pin", self.pinned, cx, |this, window, cx| {
+            let target = !this.pinned;
+            this.set_pinned(target, window, cx);
+        });
+        let snap_switch = Self::v3_switch("switch-snap", self.snap_enabled, cx, |this, _w, cx| {
+            let target = !this.snap_enabled;
+            this.set_snap_enabled(target, cx);
+        });
+        let autostart_switch =
+            Self::v3_switch("switch-autostart", self.autostart_enabled, cx, |this, _w, cx| {
+                let target = !this.autostart_enabled;
+                this.set_autostart(target, cx);
+            });
+        let window_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .mb(px(15.0))
+            .child(v3_group_label(self.i18n.t("settings.window.group")))
+            .child(v3_set_card(vec![
+                v3_set_row(
+                    "pin",
+                    false,
+                    self.i18n.t("settings.always_on_top"),
+                    self.i18n.t("settings.always_on_top.desc"),
+                    pin_switch,
+                    false,
+                ),
+                v3_set_row(
+                    "snap",
+                    false,
+                    self.i18n.t("settings.auto_snap"),
+                    self.i18n.t("settings.auto_snap.desc"),
+                    snap_switch,
+                    true,
+                ),
+                v3_set_row(
+                    "power",
+                    false,
+                    self.i18n.t("settings.autostart"),
+                    self.i18n.t("settings.autostart.desc"),
+                    autostart_switch,
+                    true,
+                ),
+            ]));
+
+        // --- 6. Developer ---
+        let debug_switch =
+            Self::v3_switch("switch-debug", self.debug_terminal_enabled, cx, |this, _w, cx| {
+                let target = !this.debug_terminal_enabled;
+                this.set_debug_terminal(target, cx);
+            });
+        let dev_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .mb(px(15.0))
+            .child(v3_group_label(self.i18n.t("settings.dev")))
+            .child(v3_set_card(vec![
+                v3_set_row(
+                    "code",
+                    false,
+                    self.i18n.t("settings.dev.title"),
+                    self.i18n.t("settings.dev.desc"),
+                    debug_switch,
+                    false,
+                ),
+                v3_set_row(
+                    "keyboard",
+                    false,
+                    self.i18n.t("settings.dev.open"),
+                    self.i18n.t("settings.dev.open.desc"),
+                    div()
+                        .id("dev-open-terminal")
+                        .h(px(30.0))
+                        .px(px(10.0))
+                        .rounded(px(9.0))
+                        .border_1()
+                        .border_color(v3::line_strong())
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_size(px(11.5))
+                        .line_height(px(17.25))
+                        .font_weight(FontWeight(600.0))
+                        .text_color(v3::accent_strong())
+                        .hover(|s| s.bg(v3::surface_2()))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.set_debug_terminal(true, cx);
+                            this.term_input
+                                .update(cx, |state, cx| state.focus(window, cx));
+                        }))
+                        .child(self.i18n.t("settings.dev.btn"))
+                        .into_any_element(),
+                    true,
+                ),
+            ]));
+
+        // --- 7. Data ---
+        let db_bytes = std::fs::metadata(self.data_dir.join("tips.db"))
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        let kb = (db_bytes / 1024).max(1).to_string();
+        let storage_text = self.i18n.tf("settings.data.storage", &[("kb", &kb)]);
+        let data_actions = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(7.0))
+            .w_full()
+            .mt(px(11.0))
+            .pt(px(10.0))
+            .border_t_1()
+            .border_dashed()
+            .border_color(v3::line())
+            .child(
+                div()
+                    .id("data-restore")
+                    .h(px(29.0))
+                    .px(px(9.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(v3::line_strong())
+                    .bg(v3::surface_2())
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .cursor_pointer()
+                    .text_size(px(10.5))
+                    .line_height(px(15.0))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink())
+                    .hover(|s| s.bg(v3::surface()).border_color(v3::accent()))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.data_error = None;
+                        this.restore_dialog_open = true;
+                        cx.notify();
+                    }))
+                    .child(action_icon("restore").size(px(15.0)))
+                    .child(self.i18n.t("settings.data.restore")),
             )
+            .child(
+                div()
+                    .id("data-backup-now")
+                    .h(px(29.0))
+                    .px(px(9.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(v3::line_strong())
+                    .bg(v3::surface())
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .cursor_pointer()
+                    .text_size(px(10.5))
+                    .line_height(px(15.0))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink_2())
+                    .hover(|s| s.bg(v3::surface_2()).text_color(v3::ink()))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.run_backup(cx)
+                    }))
+                    .child(action_icon("tray").size(px(15.0)))
+                    .child(self.i18n.t("settings.data.backup_now")),
+            )
+            .child(
+                div()
+                    .id("data-export")
+                    .h(px(29.0))
+                    .px(px(9.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(v3::line_strong())
+                    .bg(v3::surface())
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .cursor_pointer()
+                    .text_size(px(10.5))
+                    .line_height(px(15.0))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink_2())
+                    .hover(|s| s.bg(v3::surface_2()).text_color(v3::ink()))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.run_export(cx)
+                    }))
+                    .child(action_icon("export").size(px(15.0)))
+                    .child(self.i18n.t("settings.export")),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .font_family(v3::mono_font())
+                    .text_size(px(9.0))
+                    .line_height(px(13.5))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(v3::ink_3())
+                    .child(storage_text),
+            );
+        let mut data_card = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .p(px(12.0))
+            .rounded(px(16.0))
+            .bg(v3::surface())
+            .border_1()
+            .border_color(v3::line())
+            .shadow(v3::shadow_card())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .child(
+                        div()
+                            .size(px(28.0))
+                            .rounded(px(9.0))
+                            .bg(v3::sage_soft())
+                            .border_1()
+                            .border_color(rgba(0x00000000))
+                            .text_color(v3::sage_ink())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(action_icon("lock").size(px(15.0))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .line_height(px(16.875))
+                                    .font_weight(FontWeight(650.0))
+                                    .text_color(v3::ink())
+                                    .child(self.i18n.t("settings.data.local.title")),
+                            )
+                            .child(
+                                div()
+                                    .mt(px(1.0))
+                                    .text_size(px(10.5))
+                                    .line_height(px(15.225))
+                                    .text_color(v3::ink_3())
+                                    .child(self.i18n.t("settings.data.local.desc")),
+                            ),
+                    ),
+            )
+            .child(data_actions);
+        if let Some(notice) = self.data_notice.clone() {
+            data_card = data_card.child(
+                div()
+                    .mt(px(7.0))
+                    .text_size(px(10.0))
+                    .line_height(px(15.0))
+                    .text_color(v3::sage_ink())
+                    .child(truncate(&notice, 120)),
+            );
+        }
+        if let Some(err) = self.data_error.clone() {
+            data_card = data_card.child(
+                div()
+                    .mt(px(7.0))
+                    .text_size(px(10.0))
+                    .line_height(px(15.0))
+                    .text_color(v3::danger())
+                    .child(truncate(&err, 120)),
+            );
+        }
+        let data_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .mb(px(15.0))
+            .child(v3_group_label(self.i18n.t("settings.data")))
+            .child(data_card);
+
+        // --- 8. Backup schedule ---
+        let startup_switch = Self::v3_switch(
+            "switch-backup-startup",
+            self.backup_on_startup,
+            cx,
+            |this, _w, cx| {
+                let target = !this.backup_on_startup;
+                let daily = this.backup_daily;
+                this.set_backup_schedule(target, daily, cx);
+            },
+        );
+        let daily_switch =
+            Self::v3_switch("switch-backup-daily", self.backup_daily, cx, |this, _w, cx| {
+                let target = !this.backup_daily;
+                let startup = this.backup_on_startup;
+                this.set_backup_schedule(startup, target, cx);
+            });
+        let backup_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .mb(px(15.0))
+            .child(v3_group_label(self.i18n.t("settings.backup.section")))
+            .child(v3_set_card(vec![
+                v3_set_row(
+                    "tray",
+                    false,
+                    self.i18n.t("settings.backup.startup"),
+                    String::new(),
+                    startup_switch,
+                    false,
+                ),
+                v3_set_row(
+                    "clock",
+                    false,
+                    self.i18n.t("settings.backup.daily"),
+                    String::new(),
+                    daily_switch,
+                    true,
+                ),
+            ]));
+
+        let about = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .mt(px(17.0))
+            .mb(px(10.0))
+            .px(px(3.0))
+            .text_size(px(10.0))
+            .line_height(px(15.0))
+            .text_color(v3::ink_3())
+            .child(self.i18n.t("settings.about"));
+
+        let scroll = div()
+            .id("settings-scroll")
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.settings_scroll)
+            .scrollbar(&self.settings_scroll, ScrollbarAxis::Vertical)
+            .pt(px(2.0))
+            .px(px(12.0))
+            .pb(px(12.0))
+            .child(appearance_section)
+            .child(lang_section)
+            .child(reading_section)
+            .child(hotkey_section)
+            .child(window_section)
+            .child(dev_section)
+            .child(data_section)
+            .child(backup_section)
+            .child(about);
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .child(subhead)
+            .child(scroll)
+            .into_any_element()
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn render_v3_slider(
+        &mut self,
+        kind: SliderKind,
+        value: u32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (min, max, step) = kind.range();
+        let frac = ((value as f32 - min) / (max - min)).clamp(0.0, 1.0);
+        let bounds_key = format!("__slider_{}", kind.key());
+        let press_key = bounds_key.clone();
+        let move_key = bounds_key.clone();
+        let probe_key = bounds_key.clone();
+        let bounds_rc = self.action_bar_bounds.clone();
+        let probe = canvas(
+            move |bounds, _, _| bounds,
+            move |_b, bounds: Bounds<Pixels>, _, _| {
+                bounds_rc.borrow_mut().insert(probe_key.clone(), bounds);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let make_value = move |x: f32, bounds: Bounds<Pixels>| -> u32 {
+            let f = ((x - bounds.origin.x.as_f32()) / bounds.size.width.as_f32()).clamp(0.0, 1.0);
+            let raw = min + f * (max - min);
+            let snapped = ((raw - min) / step).round() * step + min;
+            snapped.round() as u32
+        };
+        let apply = move |this: &mut Self, value: u32, window: &mut Window, cx: &mut Context<Self>| {
+            match kind {
+                SliderKind::FontSize => this.set_font_size(value, window, cx),
+                SliderKind::Opacity => this.set_opacity_percent(value, cx),
+            }
+        };
+        div()
+            .id(SharedString::from(format!("v3-slider-{}", kind.key())))
+            .relative()
+            .w(px(104.0))
+            .h(px(20.0))
+            .flex_shrink_0()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let bounds = this.action_bar_bounds.borrow().get(&press_key).copied();
+                    if let Some(bounds) = bounds {
+                        let v = make_value(event.position.x.as_f32(), bounds);
+                        apply(this, v, window, cx);
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                if event.dragging() {
+                    let bounds = this.action_bar_bounds.borrow().get(&move_key).copied();
+                    if let Some(bounds) = bounds {
+                        let v = make_value(event.position.x.as_f32(), bounds);
+                        apply(this, v, window, cx);
+                    }
+                }
+            }))
+            .child(probe)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(8.0))
+                    .left_0()
+                    .right_0()
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(v3::track_dim()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(8.0))
+                    .left_0()
+                    .w(px(104.0 * frac))
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(v3::accent()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.0))
+                    .left(px((104.0 - 16.0) * frac))
+                    .size(px(16.0))
+                    .rounded(px(999.0))
+                    .bg(v3::surface())
+                    .border_2()
+                    .border_color(v3::accent())
+                    .shadow(v3::shadow_thumb()),
+            )
+            .into_any_element()
+    }
+
+    fn v3_switch(
+        id: &'static str,
+        on: bool,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .relative()
+            .w(px(38.0))
+            .h(px(22.0))
+            .flex_shrink_0()
+            .rounded(px(999.0))
+            .cursor_pointer()
+            .bg(if on { v3::accent() } else { v3::surface_3() })
+            .border_1()
+            .border_color(if on {
+                v3::accent()
+            } else {
+                v3::line_strong()
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.0))
+                    .left(px(if on { 18.0 } else { 2.0 }))
+                    .size(px(16.0))
+                    .rounded(px(999.0))
+                    .bg(if on { v3::accent_ink() } else { v3::surface() })
+                    .shadow(v3::shadow_switch_thumb()),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                on_click(this, window, cx)
+            }))
             .into_any_element()
     }
 
@@ -5751,18 +7464,49 @@ fn reading_font_family(family: &str) -> &'static str {
 
 #[cfg(feature = "gpui-component-ui")]
 fn apply_component_theme(theme: &str, cx: &mut gpui::App) {
-    let mode = if theme == "dark" {
+    let dark = theme == "dark";
+    let mode = if dark {
         ThemeMode::Dark
     } else {
         ThemeMode::Light
     };
+    v3::set_dark(dark);
     Theme::change(mode, None, cx);
-    #[cfg(target_os = "linux")]
-    {
-        Theme::update(cx, |theme| {
-            theme.font_family = "Noto Sans CJK SC".into();
-        });
-    }
+    Theme::update(cx, |theme| {
+        theme.font_family = v3::ui_font().into();
+        theme.mono_font_family = v3::mono_font().into();
+        theme.radius = px(10.);
+        theme.radius_lg = px(13.);
+        theme.colors.background = v3::bg().into();
+        theme.colors.foreground = v3::ink().into();
+        theme.colors.border = v3::line().into();
+        theme.colors.input = v3::line().into();
+        theme.colors.muted = v3::surface_2().into();
+        theme.colors.muted_foreground = v3::ink_3().into();
+        theme.colors.primary = v3::accent().into();
+        theme.colors.primary_foreground = v3::accent_ink().into();
+        theme.colors.primary_hover = v3::accent_strong().into();
+        theme.colors.primary_active = v3::accent_strong().into();
+        theme.colors.accent = v3::accent().into();
+        theme.colors.accent_foreground = v3::accent_ink().into();
+        theme.colors.danger = v3::danger().into();
+        theme.colors.danger_foreground = v3::accent_ink().into();
+        theme.colors.popover = v3::surface().into();
+        theme.colors.popover_foreground = v3::ink().into();
+        theme.colors.list = v3::surface().into();
+        theme.colors.list_hover = v3::surface_2().into();
+        theme.colors.list_active = v3::accent_soft().into();
+        theme.colors.list_active_border = v3::accent().into();
+        theme.colors.secondary = v3::surface_2().into();
+        theme.colors.secondary_foreground = v3::ink().into();
+        theme.colors.button = v3::surface_2().into();
+        theme.colors.button_hover = v3::surface_3().into();
+        theme.colors.button_foreground = v3::ink().into();
+        theme.colors.ring = v3::accent().into();
+        theme.colors.caret = v3::accent().into();
+        theme.colors.scrollbar_thumb = v3::line_strong().into();
+        theme.colors.scrollbar_thumb_hover = v3::ink_4().into();
+    });
 }
 
 #[cfg(not(feature = "gpui-component-ui"))]
@@ -5870,6 +7614,169 @@ pub fn i18n_report(i18n: &I18n) -> crate::report::I18nReport {
         subtitle: i18n.t("app.subtitle"),
         missing_keys: i18n.missing_keys(locale),
     }
+}
+
+#[cfg(feature = "gpui-component-ui")]
+fn v3_group_label(text: String) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(15.0))
+        .mx(px(3.0))
+        .mb(px(7.0))
+        .child(div().size(px(4.0)).rounded(px(999.0)).bg(v3::accent()).opacity(0.8))
+        .child(
+            div()
+                .text_size(px(10.0))
+                .line_height(px(15.0))
+                .font_weight(FontWeight(700.0))
+                .text_color(v3::ink_3())
+                .child(text),
+        )
+        .into_any_element()
+}
+
+#[cfg(feature = "gpui-component-ui")]
+fn v3_set_card(children: Vec<AnyElement>) -> AnyElement {
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .py(px(2.0))
+        .px(px(12.0))
+        .rounded(px(16.0))
+        .bg(v3::surface())
+        .border_1()
+        .border_color(v3::line())
+        .shadow(v3::shadow_card());
+    for child in children {
+        card = card.child(child);
+    }
+    card.into_any_element()
+}
+
+#[cfg(feature = "gpui-component-ui")]
+fn v3_set_row(
+    icon: &str,
+    sage_tone: bool,
+    title: String,
+    desc: String,
+    control: AnyElement,
+    divider: bool,
+) -> AnyElement {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(9.0))
+        .w_full()
+        .py(px(11.0));
+    if divider {
+        row = row.border_t_1().border_color(v3::line());
+    }
+    let mut text_col = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(16.875))
+                .font_weight(FontWeight(650.0))
+                .text_color(v3::ink())
+                .child(title),
+        );
+    if !desc.is_empty() {
+        text_col = text_col.child(
+            div()
+                .mt(px(1.0))
+                .text_size(px(10.5))
+                .line_height(px(15.225))
+                .text_color(v3::ink_3())
+                .child(desc),
+        );
+    }
+    row.child(
+        div()
+            .size(px(28.0))
+            .rounded(px(9.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(if sage_tone {
+                v3::sage_soft()
+            } else {
+                v3::surface_2()
+            })
+            .border_1()
+            .border_color(if sage_tone {
+                rgba(0x00000000)
+            } else {
+                v3::line()
+            })
+            .text_color(if sage_tone {
+                v3::sage_ink()
+            } else {
+                v3::ink_2()
+            })
+            .child(action_icon(icon).size(px(15.0))),
+    )
+    .child(text_col)
+    .child(control)
+    .into_any_element()
+}
+
+fn ring_arc(center: gpui::Point<Pixels>, r: f32, start: f32, sweep: f32) -> Option<Path> {
+    let mut builder = PathBuilder::stroke(px(3.4)).with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: 3.4,
+        line_cap: LineCap::Round,
+        ..Default::default()
+    }));
+    let point_at = |angle: f32| {
+        point(
+            center.x + px(r * angle.sin()),
+            center.y - px(r * angle.cos()),
+        )
+    };
+    builder.move_to(point_at(start));
+    let mut remaining = sweep;
+    let mut angle = start;
+    while remaining > 0.0001 {
+        let step = remaining.min(std::f32::consts::PI);
+        let next = angle + step;
+        builder.arc_to(point(px(r), px(r)), px(0.0), false, true, point_at(next));
+        angle = next;
+        remaining -= step;
+    }
+    builder.build().ok()
+}
+
+fn extract_markdown_images(body: &str) -> Vec<(String, String)> {
+    let mut images = Vec::new();
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'!' && bytes[i + 1] == b'[' {
+            let alt_start = i + 2;
+            let Some(rel_alt_end) = body[alt_start..].find(']') else {
+                break;
+            };
+            let alt_end = alt_start + rel_alt_end;
+            if alt_end + 1 < bytes.len() && bytes[alt_end + 1] == b'(' {
+                if let Some(rel_close) = body[alt_end + 2..].find(')') {
+                    let src_start = alt_end + 2;
+                    let src_end = src_start + rel_close;
+                    images.push((body[alt_start..alt_end].to_string(), body[src_start..src_end].to_string()));
+                    i = src_end + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    images
 }
 
 fn note_matches_query(note: &Note, query: &str) -> bool {
@@ -6138,6 +8045,43 @@ fn first_image_path(body: &str, data_dir: &std::path::Path) -> Option<PathBuf> {
     None
 }
 
+fn remove_markdown_image_at(body: &str, index: usize) -> Option<String> {
+    let mut seen = 0usize;
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'!' && bytes[i + 1] == b'[' {
+            let start = i;
+            let Some(rel_end) = body[i..].find(']') else {
+                break;
+            };
+            let alt_end = i + rel_end;
+            if alt_end + 1 < bytes.len() && bytes[alt_end + 1] == b'(' {
+                if let Some(rel_close) = body[alt_end + 1..].find(')') {
+                    let end = alt_end + 1 + rel_close + 1;
+                    if seen == index {
+                        let mut rest = String::new();
+                        rest.push_str(&body[..start]);
+                        rest.push_str(&body[end..]);
+                        // Collapse the blank line left behind by a removed image line.
+                        let cleaned = rest
+                            .lines()
+                            .filter(|line| !line.trim().is_empty() || true)
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        return Some(cleaned);
+                    }
+                    seen += 1;
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn count_markdown_images(body: &str) -> usize {
     body.matches("![").count()
 }
@@ -6314,6 +8258,8 @@ mod tests {
             body: "![shot](images/a.png)\n- [ ] task one\n- [x] done".to_string(),
             pinned: false,
             updated_at: String::new(),
+            tag: String::new(),
+            variant: "default".to_string(),
         };
         assert!(note_matches_query(&note, "sqlite"));
         assert!(note_matches_query(&note, "task one"));

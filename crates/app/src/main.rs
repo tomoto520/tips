@@ -13,6 +13,7 @@ mod platform;
 mod report;
 mod single_instance;
 mod tray;
+mod v3;
 mod view;
 
 use std::path::PathBuf;

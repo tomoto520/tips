@@ -266,6 +266,8 @@ mod tests {
                 body: "![alt](images/a.png)\n![b](./images/b.png \"title\")".into(),
                 pinned: false,
                 updated_at: String::new(),
+                tag: String::new(),
+                variant: "default".to_string(),
             },
             Note {
                 id: 2,
@@ -273,6 +275,8 @@ mod tests {
                 body: "<img src=\"images/c.png\"> and images\\d.png".into(),
                 pinned: false,
                 updated_at: String::new(),
+                tag: String::new(),
+                variant: "default".to_string(),
             },
             Note {
                 id: 3,
@@ -280,6 +284,8 @@ mod tests {
                 body: "plain images/e.png, other/images2/f.png, ![x](<images/g.png>)".into(),
                 pinned: false,
                 updated_at: String::new(),
+                tag: String::new(),
+                variant: "default".to_string(),
             },
         ];
         let referenced = referenced_image_files(&notes);
@@ -305,6 +311,8 @@ mod tests {
                 body: "![a](images/a.png) ![shared](images/b.png)".into(),
                 pinned: false,
                 updated_at: String::new(),
+                tag: String::new(),
+                variant: "default".to_string(),
             },
             Note {
                 id: 2,
@@ -312,6 +320,8 @@ mod tests {
                 body: "![shared](images/b.png)".into(),
                 pinned: false,
                 updated_at: String::new(),
+                tag: String::new(),
+                variant: "default".to_string(),
             },
         ];
         let cleanup = cleanup_orphan_images(&root, &notes);

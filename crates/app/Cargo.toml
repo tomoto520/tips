@@ -33,6 +33,7 @@ gpui-kit-assets = { workspace = true, optional = true }
 tray-icon.workspace = true
 global-hotkey.workspace = true
 rfd = "=0.18.0"
+time = { version = "0.3.55", features = ["local-offset"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb.workspace = true
