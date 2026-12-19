@@ -57,7 +57,44 @@ sudo apt-get install build-essential pkg-config libgtk-3-dev libxkbcommon-dev \
   libssl-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev
 ```
 
-交叉编译 Windows：
+### Windows 原生构建（MSVC）
+
+`gpui 0.3.0` 默认启用 `windows-manifest`，其 `build.rs` 会调用 `rc.exe` 编译 `resources/windows/gpui.rc`。在普通 PowerShell 中直接运行 `cargo run` 时，若未初始化 Visual Studio x64 环境，会报：
+
+```text
+error: failed to run custom build command for `gpui v0.3.0`
+thread 'main' panicked at gpui-0.3.0\build.rs:46:10:
+called `Result::unwrap()` on an `Err` value: Failed("RC.EXE failed to compile specified resource file")
+```
+
+这不是 tips 代码错误，而是 `rc.exe` 不在 PATH，或只安装了 x86/ARM64 SDK、缺少 x64 资源编译器/头文件环境。
+
+前置条件：
+
+- 安装 **Visual Studio 2022 Build Tools**，勾选 **“使用 C++ 的桌面开发”**（`Microsoft.VisualStudio.Component.VC.Tools.x86.x64`）与 Windows SDK 10.0.19041+，并确保包含 **Windows SDK for Desktop C++ x64/x86** 组件（提供 `...\Windows Kits\10\bin\<版本>\x64\rc.exe`）。
+- 安装 Rust stable ≥ 1.100：`rustup default stable`。
+
+推荐使用项目包装脚本（自动 `vswhere.exe` 定位 VS 2022 Build Tools → 调用 `vcvars64.bat` → 校验 `where.exe rc.exe` 为 x64 → 执行 cargo；预检失败会直接输出可复制的修复指引）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 --check-only
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 cargo run -p tips-app
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 cargo build -p tips-app
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 cargo test --workspace
+```
+
+安装 [just](https://github.com/casey/just) 后也可直接使用仓库根目录的 `justfile`：
+
+```powershell
+just check-windows
+just run-windows
+just build-windows
+just test-windows
+```
+
+也可以不使用脚本：从开始菜单打开 **“x64 Native Tools Command Prompt for VS 2022”**，确认 `where.exe rc.exe` 输出 `...\x64\rc.exe` 后执行 `cargo run -p tips-app`。`scripts\build-windows.ps1` / `scripts\run-windows.ps1` 已自动委托给 `scripts\windows-dev.ps1`。
+
+交叉编译 Windows（MinGW，仅用于 `cargo check`，不产出可用的 release D3D11 包）：
 
 ```bash
 rustup target add x86_64-pc-windows-gnu
