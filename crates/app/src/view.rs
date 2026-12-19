@@ -10,13 +10,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 #[cfg(feature = "gpui-component-ui")]
 use gpui::AppContext as _;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, FocusHandle, Length, FontWeight,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, FocusHandle, Image,
+    ImageFormat, Length, FontWeight,
     ImageSource, InteractiveElement, IntoElement, KeyDownEvent, LineCap, MouseButton, MouseDownEvent,
     MouseMoveEvent, ObjectFit, ParentElement, Path, PathBuilder, PathStyle, Pixels, Render, ResizeEdge,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled,
@@ -48,7 +50,7 @@ use crate::tray::{
 
 #[cfg(feature = "gpui-component-ui")]
 use gpui_component::{
-    ActiveTheme as _, Icon, Theme, ThemeMode, ThemeStyled as _,
+    ActiveTheme as _, Icon, Sizable as _, Size, Theme, ThemeMode, ThemeStyled as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
@@ -360,6 +362,111 @@ fn action_icon_data(name: &str) -> &'static [u8] {
 #[cfg(feature = "gpui-component-ui")]
 fn action_icon(name: &str) -> Icon {
     Icon::default().data(action_icon_data(name))
+}
+
+/// Embedded P2 textures (radial glows / grain / sage highlight) generated from
+/// the prototype's CSS gradients and feTurbulence noise tile.
+#[cfg(feature = "gpui-component-ui")]
+fn embedded_texture(bytes: &'static [u8]) -> Arc<Image> {
+    Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
+}
+
+#[cfg(feature = "gpui-component-ui")]
+fn glow_source(dark: bool) -> ImageSource {
+    static LIGHT: OnceLock<Arc<Image>> = OnceLock::new();
+    static DARK: OnceLock<Arc<Image>> = OnceLock::new();
+    if dark {
+        DARK.get_or_init(|| embedded_texture(include_bytes!("../assets/ui/glow-dark.png")))
+            .clone()
+            .into()
+    } else {
+        LIGHT
+            .get_or_init(|| embedded_texture(include_bytes!("../assets/ui/glow-light.png")))
+            .clone()
+            .into()
+    }
+}
+
+#[cfg(feature = "gpui-component-ui")]
+fn sage_glow_source(dark: bool) -> ImageSource {
+    static LIGHT: OnceLock<Arc<Image>> = OnceLock::new();
+    static DARK: OnceLock<Arc<Image>> = OnceLock::new();
+    if dark {
+        DARK.get_or_init(|| embedded_texture(include_bytes!("../assets/ui/sage-dark.png")))
+            .clone()
+            .into()
+    } else {
+        LIGHT
+            .get_or_init(|| embedded_texture(include_bytes!("../assets/ui/sage-light.png")))
+            .clone()
+            .into()
+    }
+}
+
+#[cfg(feature = "gpui-component-ui")]
+fn grain_source(dark: bool) -> ImageSource {
+    static LIGHT: OnceLock<Arc<Image>> = OnceLock::new();
+    static DARK: OnceLock<Arc<Image>> = OnceLock::new();
+    if dark {
+        DARK.get_or_init(|| embedded_texture(include_bytes!("../assets/ui/grain-dark.png")))
+            .clone()
+            .into()
+    } else {
+        LIGHT
+            .get_or_init(|| embedded_texture(include_bytes!("../assets/ui/grain-light.png")))
+            .clone()
+            .into()
+    }
+}
+
+/// 170×170 grain tiles covering the window (`.app-window::after`:
+/// `background-size: 170px 170px`). Clipped by the root's `overflow_hidden`.
+#[cfg(feature = "gpui-component-ui")]
+fn grain_layer() -> AnyElement {
+    let tile = grain_source(v3::is_dark());
+    let mut layer = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w(px(1020.0))
+        .h(px(1020.0))
+        .flex()
+        .flex_col();
+    for _ in 0..6 {
+        let mut row = div().flex().w_full().h(px(170.0)).flex_shrink_0();
+        for _ in 0..6 {
+            row = row.child(
+                img(tile.clone())
+                    .w(px(170.0))
+                    .h(px(170.0))
+                    .flex_shrink_0(),
+            );
+        }
+        layer = layer.child(row);
+    }
+    layer.into_any_element()
+}
+
+/// Emulate CSS `letter-spacing` (GPUI 0.3.0 has no tracking API) by laying out
+/// one glyph per flex item separated by `spacing` px.
+#[cfg(feature = "gpui-component-ui")]
+fn spaced_text(text: &str, spacing: f32) -> AnyElement {
+    spaced_text_ex(text, spacing, None)
+}
+
+#[cfg(feature = "gpui-component-ui")]
+fn spaced_text_ex(text: &str, spacing: f32, space_width: Option<f32>) -> AnyElement {
+    let mut row = div().flex().items_center().gap(px(spacing));
+    for ch in text.chars() {
+        if ch == ' ' {
+            if let Some(w) = space_width {
+                row = row.child(div().w(px(w)));
+                continue;
+            }
+        }
+        row = row.child(div().child(ch.to_string()));
+    }
+    row.into_any_element()
 }
 
 pub struct AppView {
@@ -3206,6 +3313,14 @@ impl AppView {
             .line_height(px(20.25))
             .opacity(opacity)
             .overflow_hidden()
+            .child(
+                img(glow_source(v3::is_dark()))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Fill),
+            )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
                 if key == "escape" && this.action_menu.is_some() {
@@ -3253,6 +3368,7 @@ impl AppView {
                 );
         }
 
+        root = root.child(grain_layer());
         if self.debug_terminal_visible() {
             root = root.child(self.render_debug_terminal(window, cx));
         }
@@ -3346,7 +3462,8 @@ impl AppView {
                 .cursor_pointer()
                 .text_color(tint)
                 .when(active, |el| el.bg(v3::accent_soft()))
-                .when(!active && !is_new_note, |el| {
+                .when(is_new_note, |el| el.bg(v3::bg()).shadow(v3::shadow_brand()))
+                .when(!active, |el| {
                     el.hover(move |s| {
                         if def.danger {
                             s.bg(v3::danger_soft()).text_color(v3::danger())
@@ -4126,8 +4243,16 @@ impl AppView {
                         .border_color(if v3::is_dark() {
                             rgba(0x9BB0962E)
                         } else {
-                            rgba(0x4E62722E)
-                        });
+                            rgba(0x4E62482E)
+                        })
+                        .child(
+                            img(sage_glow_source(v3::is_dark()))
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .object_fit(ObjectFit::Fill),
+                        );
                 } else {
                     card = card.bg(v3::surface()).border_color(v3::line());
                 }
@@ -4503,13 +4628,13 @@ impl AppView {
         match mode {
             NoteMode::Edit => {
                 workspace = workspace.child(
-                    div().w_full().min_h(px(240.0)).flex().flex_col().child(
+                    div().w_full().min_h(px(240.0)).flex().flex_col().mt(px(-1.0)).child(
                         Textarea::new(&self.editor)
                             .appearance(false)
                             .bordered(false)
-                            .w(px(367.0))
-                            .ml(px(-11.0))
-                            .mt(px(-9.0))
+                            .with_size(Size::XSmall)
+                            .w(px(364.0))
+                            .ml(px(-4.0))
                             .px(px(0.0))
                             .py(px(0.0))
                             .font_family(reading_font)
@@ -4580,7 +4705,7 @@ impl AppView {
                         .font_weight(FontWeight(700.0))
                         .text_color(v3::ink_3())
                         .child(action_icon("image").size(px(12.0)))
-                        .child(label),
+                        .child(spaced_text_ex(&label.to_uppercase(), 0.8, Some(2.27))),
                 );
             for (idx, (_alt, src)) in images.iter().enumerate() {
                 let Some(path) = resolve_local_image(src, &self.data_dir) else {
@@ -4599,7 +4724,7 @@ impl AppView {
                                 .rounded(px(8.0))
                                 .border_1()
                                 .border_color(v3::line_strong())
-                                .shadow(v3::shadow_small()),
+                                .shadow(v3::shadow_attach_thumb()),
                         )
                         .child(
                             div()
@@ -4611,16 +4736,18 @@ impl AppView {
                                 .rounded(px(999.0))
                                 .bg(v3::ink())
                                 .text_color(v3::bg())
-                                .border_2()
+                                .border(px(1.5))
                                 .border_color(v3::surface())
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
+                                .shadow(v3::shadow_attach_remove())
+                                .hover(|s| s.bg(v3::danger()).text_color(rgb(0xFFFFFF)))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     this.remove_note_image(idx, window, cx)
                                 }))
-                                .child(action_icon("x").size(px(9.0))),
+                                .child(action_icon("x").size(px(8.0))),
                         ),
                 );
             }
@@ -4648,7 +4775,7 @@ impl AppView {
             .line_height(px(14.25))
             .font_weight(FontWeight(600.0))
             .text_color(v3::ink_4())
-            .child(self.i18n.t("editor.footnote").to_uppercase());
+            .child(spaced_text(&self.i18n.t("editor.footnote").to_uppercase(), 0.95));
 
         let scroll = div()
             .id("editor-scroll")
@@ -5022,7 +5149,7 @@ impl AppView {
                             .line_height(px(14.7))
                             .font_weight(FontWeight(700.0))
                             .text_color(v3::ink_3())
-                            .child(group_label),
+                            .child(spaced_text(&group_label.to_uppercase(), 1.155)),
                     )
                     .child(div().flex_1().h(px(1.0)).bg(v3::line()))
                     .child(
@@ -5355,129 +5482,122 @@ impl AppView {
                 .overflow_hidden()
                 .flex()
                 .flex_col();
-            let (bar_bg, bar_border, dot, pill, body_bg, line1, line2) = match theme_key {
-                "light" => (
-                    rgb(0xFFFCF7),
-                    rgba(0x382C1C14),
-                    rgb(0xC44A25),
-                    rgb(0xD8CFC0),
-                    rgb(0xF4EFE5),
-                    rgb(0xC44A25),
-                    rgb(0x4A4338),
-                ),
-                "dark" => (
-                    rgb(0x22231F),
-                    rgba(0xF6EEE012),
-                    rgb(0xF07A52),
-                    rgb(0x4B4A43),
-                    rgb(0x191A18),
-                    rgb(0xF07A52),
-                    rgb(0xD9D3C6),
-                ),
-                _ => (
-                    rgb(0xF4EFE5),
-                    rgba(0x382C1C14),
-                    rgb(0xC44A25),
-                    rgb(0xD8CFC0),
-                    rgb(0x191A18),
-                    rgb(0xF07A52),
-                    rgb(0xD9D3C6),
-                ),
-            };
+            let (bar_bg, bar_border, dot, dot_opacity, pill, body_bg, line1, line2, line1_grad) =
+                match theme_key {
+                    "light" => (
+                        Some(rgb(0xFFFCF7)),
+                        rgba(0x382C1C14),
+                        rgb(0xC44A25),
+                        0.85,
+                        rgb(0xD8CFC0),
+                        Some(rgb(0xF4EFE5)),
+                        rgb(0xC44A25),
+                        rgb(0x4A4338),
+                        false,
+                    ),
+                    "dark" => (
+                        Some(rgb(0x22231F)),
+                        rgba(0xF6EEE012),
+                        rgb(0xF07A52),
+                        0.90,
+                        rgb(0x4B4A43),
+                        Some(rgb(0x191A18)),
+                        rgb(0xF07A52),
+                        rgb(0xD9D3C6),
+                        false,
+                    ),
+                    _ => (
+                        None,
+                        rgba(0x382C1C14),
+                        rgb(0xC44A25),
+                        1.0,
+                        rgb(0x777266),
+                        None,
+                        rgb(0xC44A25),
+                        rgb(0x6D6659),
+                        true,
+                    ),
+                };
             if theme_key == "system" {
-                preview = preview.child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .h_full()
-                        .bg(rgb(0xF4EFE5))
-                        .child(div().absolute().top_0().right_0().w(relative(0.5)).h_full().bg(rgb(0x191A18)))
+                preview = preview.bg(linear_gradient(
+                    135.0,
+                    linear_color_stop(rgb(0xF4EFE5), 0.495),
+                    linear_color_stop(rgb(0x191A18), 0.505),
+                ));
+            }
+            let mut bar = div()
+                .w_full()
+                .h(px(13.0))
+                .flex_shrink_0()
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .gap(px(3.0))
+                .border_b_1()
+                .border_color(bar_border);
+            bar = if theme_key == "system" {
+                bar.bg(linear_gradient(
+                    90.0,
+                    linear_color_stop(rgb(0xFFFCF7), 0.495),
+                    linear_color_stop(rgb(0x22231F), 0.505),
+                ))
+            } else {
+                bar.bg(bar_bg.unwrap_or(rgba(0x00000000)))
+            };
+            let mut body = div()
+                .flex_1()
+                .w_full()
+                .py(px(6.0))
+                .px(px(7.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0));
+            if let Some(bg) = body_bg {
+                body = body.bg(bg);
+            }
+            let line1_el = if line1_grad {
+                div()
+                    .w(relative(0.62))
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(linear_gradient(
+                        90.0,
+                        linear_color_stop(rgb(0xC44A25), 0.495),
+                        linear_color_stop(rgb(0xF07A52), 0.505),
+                    ))
+            } else {
+                div()
+                    .w(relative(0.62))
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(line1)
+            };
+            preview = preview
+                .child(
+                    bar.child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(dot_opacity))
+                        .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(dot_opacity))
+                        .child(div().flex_1())
+                        .child(div().w(px(12.0)).h(px(3.0)).rounded(px(1.5)).bg(pill)),
+                )
+                .child(
+                    body.child(line1_el)
                         .child(
                             div()
-                                .absolute()
-                                .top(px(7.0))
-                                .left(px(7.0))
-                                .right(px(7.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .w(relative(0.68))
-                                        .h(px(4.0))
-                                        .rounded(px(2.0))
-                                        .bg(rgb(0xC44A25)),
-                                )
-                                .child(
-                                    div()
-                                        .w(relative(0.86))
-                                        .h(px(3.0))
-                                        .rounded(px(1.5))
-                                        .bg(rgba(0x4A4338CC)),
-                                )
-                                .child(
-                                    div()
-                                        .w(relative(0.46))
-                                        .h(px(3.0))
-                                        .rounded(px(1.5))
-                                        .bg(rgba(0x4A4338CC)),
-                                ),
+                                .w(relative(0.86))
+                                .h(px(3.0))
+                                .rounded(px(1.5))
+                                .bg(line2)
+                                .opacity(0.65),
+                        )
+                        .child(
+                            div()
+                                .w(relative(0.44))
+                                .h(px(3.0))
+                                .rounded(px(1.5))
+                                .bg(line2)
+                                .opacity(0.65),
                         ),
                 );
-            } else {
-                preview = preview
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(13.0))
-                            .px(px(6.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(3.0))
-                            .bg(bar_bg)
-                            .border_b_1()
-                            .border_color(bar_border)
-                            .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(0.85))
-                            .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(0.85))
-                            .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(0.85))
-                            .child(div().flex_1())
-                            .child(div().w(px(12.0)).h(px(3.0)).rounded(px(1.5)).bg(pill)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .w_full()
-                            .bg(body_bg)
-                            .pt(px(7.0))
-                            .px(px(7.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .w(relative(0.62))
-                                    .h(px(4.0))
-                                    .rounded(px(2.0))
-                                    .bg(line1),
-                            )
-                            .child(
-                                div()
-                                    .w(relative(0.86))
-                                    .h(px(3.0))
-                                    .rounded(px(1.5))
-                                    .bg(line2)
-                                    .opacity(0.65),
-                            )
-                            .child(
-                                div()
-                                    .w(relative(0.44))
-                                    .h(px(3.0))
-                                    .rounded(px(1.5))
-                                    .bg(line2)
-                                    .opacity(0.65),
-                            ),
-                    );
-            }
             let mut tile = div()
                 .id(SharedString::from(format!("theme-tile-{theme_key}")))
                 .relative()
@@ -7727,7 +7847,7 @@ fn v3_group_label(text: String) -> AnyElement {
                 .line_height(px(15.0))
                 .font_weight(FontWeight(700.0))
                 .text_color(v3::ink_3())
-                .child(text),
+                .child(spaced_text(&text.to_uppercase(), 1.3)),
         )
         .into_any_element()
 }

@@ -233,6 +233,16 @@ pub fn shadow_thumb() -> Vec<BoxShadow> {
     vec![sh(2., 5., 0., 0x281C0E1A)]
 }
 
+/// `0 2px 5px rgba(40,28,14,.16)` for editor attachment thumbnails.
+pub fn shadow_attach_thumb() -> Vec<BoxShadow> {
+    vec![sh(2., 5., 0., 0x281C0E29)]
+}
+
+/// `0 1px 3px rgba(0,0,0,.24)` for the attachment remove button.
+pub fn shadow_attach_remove() -> Vec<BoxShadow> {
+    vec![sh(1., 3., 0., 0x0000003D)]
+}
+
 /// `0 1px 2px rgba(110,40,18,.28), 0 6px 14px -6px rgba(150,55,25,.5), inset 0 1px 0 rgba(255,255,255,.18)`
 pub fn shadow_brand() -> Vec<BoxShadow> {
     vec![

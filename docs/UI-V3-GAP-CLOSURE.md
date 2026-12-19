@@ -1,6 +1,6 @@
 # UI v3 对齐关闭表（P0）
 
-> 日期：2026-12-18（Asia/Shanghai）
+> 日期：2026-12-19（Asia/Shanghai；P0/P1/P2 修复与证据更新）
 > 基线：`docs/UI-V3-GAP.md`（8818d21 vs v3 原型）
 > 验收标准：v3 原型（`/tmp/v3proto/tips-prototype.html`，未修改）380×680、light、zh、DPR=1
 > 实现：`feat/mvp` 工作树（本轮提交）
@@ -8,7 +8,8 @@
 
 ## 1. 验收方式
 
-- 四页各自在 380×680 视口截取：v3 原型用无头 Chrome CDP 强制 380×680；实现用 Linux Xvnc `:99` + `--main-bounds 100,100,422,722`（Linux `WindowBorder` 每侧 21px 阴影内边距，裁剪 `121,121,380,680` 得到 380×680 内容区）。
+- 四页各自在 380×680 视口截取：v3 原型用无头 Chrome CDP（`Emulation.setDeviceMetricsOverride` 380×680、DPR=1）截图；实现用 Linux Xvfb `:98` + `--main-bounds 100,100,380,680`（无 WM 下窗口即 380×680，内容图标定 `100,100,380,680`；历史轮次在 Xvnc `:99` 下 `422×722`/裁剪 `121,121`，内容区同为 380×680）。
+- v3 原型共享目录文件保持只读未修改；本轮复制到 `/tmp/v3proto/` 仅做两处**验证辅助**改动：(a) 隐藏原型调试条；(b) `sanitizeUrl` 放行相对路径 `images/`，使 v3 编辑页托盘能加载与实现相同的 `images/arch.png`/`images/sage.png` 缩略图（正文仍是短相对路径，托盘/footnote 可同屏对比）。未改动任何 CSS/布局/原型源文件。
 - 页面数据用 `/tmp/tips-v3verify/seed.py` 从原型 zh 种子恢复（笔记 3、待办 7 含 1 条已完成、主题浅色、语言中文、快捷键 `Ctrl+Shift+Space` 与 v3 种子一致）。原型图片为 base64 data URI，验证数据转为 `data/images/*.png` 并用相对路径引用，以便实现端附件缩略图可加载（这是数据差异，不是布局差异）。
 - 以像素行/列与实色块边界量测 + 并排截图人工复核，不以单测/自测通过代替视觉验收。
 - 单测：`cargo test -p tips-core` 31 passed；`cargo test -p tips-app` 36 passed（含迁移/回滚/备份 schema v4 更新）。
@@ -59,9 +60,18 @@
    - 快捷键默认值：产品既有默认 `Ctrl+Alt+Space`（文档/热键测试依赖）未改；截图种子设为 v3 的 `Ctrl+Shift+Space` 以做同数据像素对比。3 个键帽组件、位置、间距、按钮尺寸与 v3 一致（`Alt` 宽度小于 `Shift` 属数据宽度差异）。
 4. **未修改原型**：v3 原型仅复制到 `/tmp/v3proto/` 做只读度量/截图，共享目录中的原型未改动。
 
-## 5. Windows 包
+## 5. Windows 包（P2 后重新构建，未在真机验证）
 
-见 `/trae/shared/agv2_ff277019355c7780b9403cf8dd2573e57934abbd/tips-current/BUILD-INFO.txt`（新 zip 大小、SHA-256、构建命令、fxc 原始错误保留位置、未在 Windows 真机验证声明）。
+- 工作区：`/workspace/tips-xlasy090/dist/tips-windows-x86_64.zip`
+- 共享目录：`/trae/shared/agv2_ff277019355c7780b9403cf8dd2573e57934abbd/tips-current/tips-windows-x86_64.zip`
+- 大小：11,780,302 bytes（11.78 MB）；SHA-256：`96cc91ce4c9104d391f8b85f586146b9ec5c245aa858311cbb12d66fe19eca4e`
+- exe：`target/x86_64-pc-windows-msvc/release/tips-app.exe`，33,379,840 bytes；SHA-256：`549adfd6747c2e0b6a5a3a47bc5b900d162bc47d4301926fa8d53c2f6c618166`
+- zip 内容（与 `.github/workflows/release.yml` windows job 一致）：`tips-windows-x86_64/{tips-app.exe,README.md,tips.ico,tips.png,UNVERIFIED-WINDOWS.txt}`
+- 构建命令（Linux 交叉，xwin）：先以 vkd3d 2.2（源码构建）`vkd3d-compiler -x hlsl -b dxbc-tpf -p vs_4_1|ps_4_1 -e <module>_vertex|fragment` 编译 `gpui_renderer_d3d11-0.3.0/src/shaders.hlsl` 的 8 模块×2 阶段=16 个 `.cso` 到 `/tmp/gpui-shaders`，再执行
+  `PATH=/usr/lib/llvm-19/bin:$PATH GPUI_SHADERS_DIR=/tmp/gpui-shaders XWIN_ACCEPT_LICENSE=1 cargo xwin build --release -p tips-app --target x86_64-pc-windows-msvc`
+- 静态证据：`llvm-objdump -p` 显示 PE32+ x86-64 GUI，`user32.dll` 导入 `GetCursorPos`、`ReleaseCapture`、`SendMessageW`（拖拽 P0 代码仍链接）。
+- 完整构建日志/命令：共享目录 `build-info/windows-p2-build.log`、`BUILD-INFO.txt`；此前 fxc 原始阻塞证据保留在 `docs/evidence/release/windows-release-build-error.log` 与 `build-info/`。
+- **Windows 真机拖拽/交互仍未验证，不标通过（见 §7.3，待用户真机复验）。**
 
 ## 6. 独立复核 P1 修复（2026-12-19，在拖拽 P0 之后完成）
 
@@ -104,13 +114,30 @@
 
 > 说明：以上 Windows 项不得标“通过”；本轮只完成代码、交叉编译、导入表静态证据与 Linux 非回归检查。
 
-## 8. P2 未关闭项（按要求列入关闭表，本轮不改）
+## 8. P2 实际修复关闭（2026-12-19）
 
-| ID | 项目 | 状态 | 说明 / 后续 |
-|---|---|---|---|
-| P2-1 | 柔光 / 颗粒 | 未关闭 | 原型背景有轻微径向柔光与颗粒纹理；当前为纯底色 `#F4EFE5`（色差 ≤2，但纹理缺失） |
-| P2-2 | sage 高光 | 未关闭 | 当前 sage 卡已有 145° 渐变与引号水印，缺少原型顶部高光层 |
-| P2-3 | new-note 投影 | 未关闭 | 主体动作按钮投影未完全按原型叠层 |
-| P2-4 | 主题卡斜分割 | 未关闭 | 原型主题预览卡的斜向分割/高光细节未逐像素复刻 |
-| P2-5 | 字距（letter-spacing） | 未关闭 | CSS 字距未在 GPUI 逐元素复刻，当前依赖字体默认字距 |
-| P2-6 | 托盘 8px | 未关闭 | 附件托盘局部 8px 间距/圆角细节待收口（当前 13/10、58×43 r8 主体一致） |
+> 本轮不再只列关闭表：P2 全部按原型 CSS/计算样式落代码，重跑 380×680 四页对照（`v3-380-*` 与 `after-380-*` 同数据、同视口，`compare-*`/`sbs-*` 全部重建，`metrics.json` 新增 `p2_closure` 量测）。
+
+| ID | 项目 | 状态 | 根因 / 实现 | 复验证据（`docs/evidence/ui-audit/v3-final/` + `metrics.json`） |
+|---|---|---|---|---|
+| P2-1 | 全局柔光 / 颗粒 | 关闭 | `render_component` 根容器先叠 `assets/ui/glow-light.png` / `glow-dark.png`（由原型两个 `radial-gradient(120% 62% at 0% 0% / 96% 54% at 100% 100%)` 归一化椭圆生成，`object_fit(Fill)` 随窗口自适应），再在内容之上叠 6×6 平铺 `grain-{light,dark}.png`（原型 `--noise` 180 SVG 经无头 Chrome 按 `background-size:170px` 渲染取真实 170×170 tile；light 按 multiply 0.045 等效为黑色 alpha 叠加，dark 按 soft-light 0.055 近似；根 `overflow_hidden` 裁剪）。已实测平铺层不拦截按钮/卡片点击（四页导航与卡片点击正常） | `metrics.json → p2_closure`：笔记/设置四角与中部底色采样 ΔRGB ≤2；空白区颗粒 R 通道 std：v3 `2.072` / 实现 `2.043` |
+| P2-2 | sage 卡右上暖光 | 关闭 | 卡片加 `assets/ui/sage-{light,dark}.png` 绝对铺满（`radial-gradient(110% 130% at 100% 0%, rgba(230,219,180,.55) 0%, transparent 56%)`；dark `rgba(206,168,96,.10)`），置于引号水印与文字之前、受卡片圆角裁剪；同时修正 light 边框色为原型 `rgba(78,98,72,.18)`（原误写 `0x4E62722E`） | `metrics.json → sage_card_samples`：卡片内 8 个非文字背景点 ΔRGB 最大 `2`；`compare-notes.png` 卡片 2 |
+| P2-3 | new-note 按钮赤陶投影 | 关闭 | 按原型计算样式（rest 背景透明、`ink-2` 图标、`border-radius 9px`、三层阴影 `0 1px 2px rgba(110,40,18,.28), 0 6px 14px -6px rgba(150,55,25,.5), inset 0 1px 0 rgba(255,255,255,.18)`）：`is_new_note` 应用 `shadow_brand()`；GPUI 不裁剪元素内部阴影，补 `bg(v3::bg())` 避免投影透过透明中心；hover 与其余按钮统一 `surface-2/ink` | `metrics.json → new_note_button`：按钮区域平均绝对差 `2.723`（v3/实现中心底色 243,237,228 / 243,238,228）；`compare-notes.png` 右上 |
+| P2-4 | 主题卡 3 斜分割 | 关闭 | 系统主题预览背景 `linear_gradient(135°, #F4EFE5 49.5%, #191A18 50.5%)`；bar `linear_gradient(90°, #FFFCF7 49.5%, #22231F 50.5%)` + 底边线；body 透出斜分割；首行 `linear_gradient(90°, #C44A25 49.5%, #F07A52 50.5%)`，2/3 行 `#6D6659` opacity .65、63%/86%/44% 宽度 4/3/3 高、padding 6×7 gap4。按原型 DOM 修正三张主题卡 bar 为 **2 个圆点 + 右端 pill**（原型 3 个 `<i>` 中 `i:last-child` 即第 3 个是 12×3 pill，此前实现多画了 1 个点） | `metrics.json → theme_system_preview`：红点列 v3 `[268-270],[274-277]` / 实现 `[268-270],[274-276]`；bar 分割首暗像素 y120/y125 均为 `312`；`compare-settings.png` 第 3 张主题卡 |
+| P2-5 | 分组小标题 `letter-spacing: 1.3px` | 关闭 | GPUI 0.3.0 无 tracking API：新增 `spaced_text`/`spaced_text_ex`（逐字 flex + `gap(px(spacing))`，空格可指定宽度）。设置 `.set-label` 10px/700/uppercase + 1.3px；同步待办 `.todo-group__label` 10.5px/uppercase + 1.155px（`.11em`） | `metrics.json → letter_spacing.settings_set_label1_ink_bbox`：v3 与实现均为 `[15,93,45,103]`；待办首个分组标签区域墨水行均为 `[90,104],[131,139]` |
+| P2-6 | 编辑页托盘 8px 偏移 | 关闭 | 根因：gpui-component `Textarea` 默认 `Size::Medium` 给多行编辑器加 8px 上下内边距，旧负 margin 只抵消顶部，导致正文容器高 +8px，托盘虚线/缩略图/footnote 整体下移 8px。改为 `with_size(Size::XSmall)`（上下 padding 0、左右 4px）+ `w(364)/ml(-4)` 使文本列宽恢复原型 356px；正文 wrapper `mt(-1)` 校首行基线，托盘 `mt(13)` 保持原型间距 | `metrics.json → editor_tray`：虚线顶 y v3/实现均 `540`；缩略图含阴影 bbox 均 `[80,546,145,597]`；footnote y 均 `[614,624]`；正文首两行 `246-258 / 294-306` 完全一致，后续行 dy ≤1px |
+| P2-7 | footnote / 托盘字距 | 关闭 | footnote 9.5px/600/uppercase + `.1em` → `gap 0.95px`；托盘 label 10px/700/uppercase + `.08em` → `gap 0.8px`，空格按原型 DOM Range 实测 2.27px（`spaced_text_ex`）。同时收口托盘细节：remove 按钮 `1.5px` 边、8px 图标、`0 1px 3px rgba(0,0,0,.24)`、hover danger；缩略图阴影 `0 2px 5px rgba(40,28,14,.16)` | `metrics.json → letter_spacing`：footnote 墨水 bbox v3 `[118,614,260,624]` / 实现 `[119,614,260,624]`；托盘标签字符列 v3 `[13-22][28-37][39-47][56-58][67-71]` / 实现 `[13-22][28-37][39-47][56-58][67-72]` |
+
+**复跑结论（实现方自检，不替代设计复核）**：四页 380×680 对照重跑完成；`metrics.json` 中 notes/editor/settings 文字与元素锚点最大 dy ≤1px（editor 工具条字形 2px，与 P0 一致），todos 最大 dy 2px（明天/稍后组累计，与 P0 一致）；P2-1~P2-7 均有像素/采样量测与并排图证据。**待设计侧独立复核确认后，才可把 P2 视为验收通过。**
+
+## 9. 原型-实现防返工：自动截图对比方案（待接入 CI，先定口径）
+
+1. **固定输入**：视口 380×680、DPR=1、light、zh-CN、`Ctrl+Shift+Space`；种子固定为原型 zh 种子（笔记 3/待办 7 含 1 完成/设置默认/笔记 1 含相对路径图片并落盘 `data/images/*.png`）。原型与实现各用同一份 seed 数据，不允许临时手改状态。
+2. **固定采集**：原型用无头 Chrome CDP 强制 380×680 截图；实现用 Xvfb（固定 ASAN 分辨率、无 WM 或固定 WM 几何）+ `--main-bounds 100,100,380,680` 裁剪内容区 380×680；字体环境固定（同一 fontconfig/字体包），否则西文/字形差异会污染像素对比。
+3. **固定产物**：每次输出 `v3-380-*`、`after-380-*`、`sbs-*`（v3|after）、`compare-*`（v3|before|after）与 `metrics.json`，文件命名与目录固定为 `docs/evidence/ui-audit/v3-final/`，历史基线只追加不覆盖。
+4. **门禁阈值（建议硬门禁）**：
+   - 文字/块锚点 dy ≤ 2px；关键块宽高/边界差 ≤ 2px；
+   - 实色/渐变/柔光采样点 ΔRGB ≤ 4；纹理类（颗粒）单独统计：空白区亮度 std 比值在 0.7–1.3；
+   - 结构存在性：缩略图已加载、托盘虚线/缩略图/footnote 同屏、摘要 2 行省略号、主题卡 2 点+pill、字体预览 600 等逐项布尔检查；
+   - `cargo test -p tips-core`、`cargo test -p tips-app` 全绿。
+5. **流程门禁**：修改 `crates/app` 的 PR 自动跑上述脚本；任一硬门禁失败即阻断合并；门禁通过仅代表“可提交设计复核”，**最终视觉验收必须由设计侧独立签核**（实现方不得以自测/门禁通过代替视觉验收）；golden 图片仅设计复核人确认后更新。Windows 真机项（拖拽/DPI/缩放/吸附）单独维护真机清单，缺条件一律标“待真机复验”，不得标通过。
