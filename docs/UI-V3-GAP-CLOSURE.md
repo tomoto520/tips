@@ -1,6 +1,6 @@
 # UI v3 对齐关闭表（P0）
 
-> 日期：2026-12-19（Asia/Shanghai；P0/P1/P2 修复与证据更新；含设计侧复核后 P2-4 返修）
+> 日期：2026-12-19（Asia/Shanghai；P0/P1/P2 修复与证据更新；含设计侧复核后 P2-4 返修与 P2-8 meta 间距修正）
 > 基线：`docs/UI-V3-GAP.md`（8818d21 vs v3 原型）
 > 验收标准：v3 原型（`/tmp/v3proto/tips-prototype.html`，未修改）380×680、light、zh、DPR=1
 > 实现：`feat/mvp` 工作树（本轮提交）
@@ -61,17 +61,17 @@
    - 快捷键默认值：产品既有默认 `Ctrl+Alt+Space`（文档/热键测试依赖）未改；截图种子设为 v3 的 `Ctrl+Shift+Space` 以做同数据像素对比。3 个键帽组件、位置、间距、按钮尺寸与 v3 一致（`Alt` 宽度小于 `Shift` 属数据宽度差异）。
 4. **未修改原型**：v3 原型仅复制到 `/tmp/v3proto/` 做只读度量/截图，共享目录中的原型未改动。
 
-## 5. Windows 包（P2-4 返修后重新构建，未在真机验证）
+## 5. Windows 包（P2-8 返修后重新构建，未在真机验证）
 
 - 工作区：`/workspace/tips-xlasy090/dist/tips-windows-x86_64.zip`
 - 共享目录：`/trae/shared/agv2_ff277019355c7780b9403cf8dd2573e57934abbd/tips-current/tips-windows-x86_64.zip`
-- 大小：11,780,944 bytes（11.78 MB）；SHA-256：`bc6e6899b22d8f3b51c74521a0b1e67a2c8e709a59fbf50deeb87e9c05eae8d8`
-- exe：`target/x86_64-pc-windows-msvc/release/tips-app.exe`，33,417,728 bytes；SHA-256：`cfaad5088d28ca2deb331011c629c93597b667492ba5a91e467e6bba5f83a59c`
+- 大小：11,781,669 bytes（11.78 MB）；SHA-256：`46aa3b213463f379e682377a32ba9d6c7ca8f908db8ceddebad09f96e625abb7`
+- exe：`target/x86_64-pc-windows-msvc/release/tips-app.exe`，33,420,800 bytes；SHA-256：`88b8949fb61e5a7e1b2265e924ee34680841a882d93ae69dc006bcd0d427c0a8`
 - zip 内容（与 `.github/workflows/release.yml` windows job 一致）：`tips-windows-x86_64/{tips-app.exe,README.md,tips.ico,tips.png,UNVERIFIED-WINDOWS.txt}`
 - 构建命令（Linux 交叉，xwin）：先以 vkd3d 2.2（源码构建）`vkd3d-compiler -x hlsl -b dxbc-tpf -p vs_4_1|ps_4_1 -e <module>_vertex|fragment` 编译 `gpui_renderer_d3d11-0.3.0/src/shaders.hlsl` 的 8 模块×2 阶段=16 个 `.cso` 到 `/tmp/gpui-shaders`，再执行
   `PATH=/usr/lib/llvm-19/bin:$PATH GPUI_SHADERS_DIR=/tmp/gpui-shaders XWIN_ACCEPT_LICENSE=1 cargo xwin build --release -p tips-app --target x86_64-pc-windows-msvc`
 - 静态证据：`llvm-objdump -p` 显示 PE32+ x86-64 GUI，`user32.dll` 导入 `GetCursorPos`、`ReleaseCapture`、`SendMessageW`（拖拽 P0 代码仍链接）。
-- 完整构建日志/命令：共享目录 `build-info/windows-p24-build.log`（上一版日志 `windows-p2-build.log` 保留）、`BUILD-INFO.txt`；此前 fxc 原始阻塞证据保留在 `docs/evidence/release/windows-release-build-error.log` 与 `build-info/`。
+- 完整构建日志/命令：共享目录 `build-info/windows-p28-build.log`（此前 `windows-p24-build.log`/`windows-p2-build.log` 保留）、`BUILD-INFO.txt`；此前 fxc 原始阻塞证据保留在 `docs/evidence/release/windows-release-build-error.log` 与 `build-info/`。
 - **Windows 真机拖拽/交互仍未验证，不标通过（见 §7.3，待用户真机复验）。**
 
 ## 6. 独立复核 P1 修复（2026-12-19，在拖拽 P0 之后完成）
@@ -128,6 +128,7 @@
 | P2-5 | 分组小标题 `letter-spacing: 1.3px` | 关闭 | GPUI 0.3.0 无 tracking API：新增 `spaced_text`/`spaced_text_ex`（逐字 flex + `gap(px(spacing))`，空格可指定宽度）。设置 `.set-label` 10px/700/uppercase + 1.3px；同步待办 `.todo-group__label` 10.5px/uppercase + 1.155px（`.11em`） | `metrics.json → letter_spacing.settings_set_label1_ink_bbox`：v3 与实现均为 `[15,93,45,103]`；待办首个分组标签区域墨水行均为 `[90,104],[131,139]` |
 | P2-6 | 编辑页托盘 8px 偏移 | 关闭 | 根因：gpui-component `Textarea` 默认 `Size::Medium` 给多行编辑器加 8px 上下内边距，旧负 margin 只抵消顶部，导致正文容器高 +8px，托盘虚线/缩略图/footnote 整体下移 8px。改为 `with_size(Size::XSmall)`（上下 padding 0、左右 4px）+ `w(364)/ml(-4)` 使文本列宽恢复原型 356px；正文 wrapper `mt(-1)` 校首行基线，托盘 `mt(13)` 保持原型间距 | `metrics.json → editor_tray`：虚线顶 y v3/实现均 `540`；缩略图含阴影 bbox 均 `[80,546,145,597]`；footnote y 均 `[614,624]`；正文首两行 `246-258 / 294-306` 完全一致，后续行 dy ≤1px |
 | P2-7 | footnote / 托盘字距 | 关闭 | footnote 9.5px/600/uppercase + `.1em` → `gap 0.95px`；托盘 label 10px/700/uppercase + `.08em` → `gap 0.8px`，空格按原型 DOM Range 实测 2.27px（`spaced_text_ex`）。同时收口托盘细节：remove 按钮 `1.5px` 边、8px 图标、`0 1px 3px rgba(0,0,0,.24)`、hover danger；缩略图阴影 `0 2px 5px rgba(40,28,14,.16)` | `metrics.json → letter_spacing`：footnote 墨水 bbox v3 `[118,614,260,624]` / 实现 `[119,614,260,624]`；托盘标签字符列 v3 `[13-22][28-37][39-47][56-58][67-71]` / 实现 `[13-22][28-37][39-47][56-58][67-72]` |
+| P2-8 | 编辑页 meta 第二分隔点间距 | 关闭（1px 亚像素残差已记录，不阻断） | `.editor-meta` 原实现把三段拼成单字符串用空格隔开，第二个 `·` 两侧只有普通空格；改为按原型拆成 lead / `·` / words 三个 flex 子节点并 `gap: 5px`（详见 §8.2） | `metrics.json → p2_closure.editor_meta`：第二分隔点左右间距 11/10px（v3 11/11px，修复前 8/7px）；“84” 起始 x=138 与 v3 一致（修复前 132，左移 6px）；残差 1px 记录见 §8.2 |
 
 ### 8.1 设计侧复核后 P2-4 返修（2026-12-19）
 
@@ -156,6 +157,25 @@
 - **固定 seed `now`**：seed 使用固定 `2026-12-19T09:30:00+08:00`；实现用 `TZ=Asia/Shanghai faketime '2026-12-19 09:30:00'` 启动，原型用 CDP 注入冻结 `Date.now()/new Date()`。修复前 v3 显示“54 分钟前”、after 漂成“1 小时前”；修复后两页均为 `最近编辑 · 54 分钟前 · 84 字` / 卡片时间一致。
 - **统一字数口径**：`v3::word_count` 完整移植原型 `wordCount`：`stripMarkdown` → 删除 `assets/\S+` → 统计 CJK `U+3400..U+9FFF` 每字 + 拉丁 `[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*` 词；标点、Markdown 标记、图片路径不计。编辑页字数从 `116` 修正为 `84`，与原型一致；新增多组单测。
 - **逐行斜率门禁**：新增可执行门禁 [scripts/check-v3-evidence.py](../scripts/check-v3-evidence.py)（直接重算 v3/after 截图逐行首暗 x 与四边暗线，并校验字数/固定时钟；当前 `RESULT PASS (0 failures)`）；`metrics.json` 新增 `theme_system_preview.per_row_first_dark_x`（27 条避开正文线的干净行 y 列表、v3/after 首暗 x、逐行 dx）、`slope_dx_dy`、`angle_deg`、`bottom_boundary_y168`、`edge_dark_runs`、`gate`：要求 `|angle-45°|≤1°`、`slope dx/dy ∈ [-1.10,-0.90]`、逐行 `|dx|≤2px`、四边暗线 run 完全一致；当前 `status=pass`（实测全部 0px）。
+
+### 8.2 设计复验新增 P2：编辑页 meta 第二分隔点间距（2026-12-19）
+
+**根因**：原型 `.editor-meta { display:flex; align-items:center; gap:5px }` 由 `<span id="editorDate">`（`最近编辑 · 54 分钟前`）、`<span aria-hidden="true">·</span>`、`<span id="wordCount">84 字</span>` 三个 flex 子项组成。实现此前把三段拼成 `"{meta} · {words_text}"` 单字符串，第二个 `·` 两侧只有字体空格（约 3px），导致 “84 字” 整体左移 6px。
+
+**修复**：`render_note_editor` 将 meta 拆为 `meta_lead`（`editor.meta`）/ `"·"` / `words_text` 三个子节点，`meta_row` 使用 `.flex().items_center().gap(px(5.0))`（文案、字数口径不变）。
+
+**量测（`metrics.json → p2_closure.editor_meta`；meta 行 y160–176，luma 阈值 200）**：
+
+| 指标 | v3 原型 | 修复前 after | 修复后 after |
+|---|---|---|---|
+| 第二分隔点墨迹列 | `[126,127]` | `[123,125]` | `[126,128]` |
+| 分隔点左侧间距 | `11px` | `8px` | `11px` |
+| 分隔点右侧间距 | `11px` | `7px`（用户侧量测 8px） | `10px` |
+| “84” 起始 x | `138` | `132`（左移 6px） | `138`（回正 0px） |
+| “84 字” 右端 x | `160` | `155` | `161` |
+| meta 区域平均绝对差（x10–180,y155–180） | — | `11.72` | `11.11` |
+
+**1px 亚像素残差（记录，不阻断）**：分隔点墨迹宽 after 3px vs v3 2px → 右侧间距 10px vs 11px；“84” 末列 / “字” 末列各宽 1px（149 vs 148、161 vs 160），属字体 hinting/亚像素抗锯齿差异；编辑页其余锚点（工具栏、正文、托盘、footnote）不变，notes/todos/settings 截图与修复前逐像素一致。
 
 **复跑结论（实现方自检，不替代设计复核）**：四页 380×680 对照重跑完成；`metrics.json` 中 notes/editor/settings 文字与元素锚点最大 dy ≤1px（editor 工具条字形 2px，与 P0 一致），todos 最大 dy 2px（明天/稍后组累计，与 P0 一致）；P2-1~P2-7 均有像素/采样量测与并排图证据。**待设计侧独立复核确认后，才可把 P2 视为验收通过。**
 

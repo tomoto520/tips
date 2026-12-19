@@ -4451,12 +4451,11 @@ impl AppView {
         };
         let body_now = self.editor.read(cx).value().to_string();
         let words = v3::word_count(&body_now).to_string();
-        let meta_text = if time_label.is_empty() {
-            self.i18n.tf("editor.words", &[("n", &words)])
+        let words_text = self.i18n.tf("editor.words", &[("n", &words)]);
+        let meta_lead = if time_label.is_empty() {
+            None
         } else {
-            let meta = self.i18n.tf("editor.meta", &[("time", &time_label)]);
-            let words_text = self.i18n.tf("editor.words", &[("n", &words)]);
-            format!("{meta} · {words_text}")
+            Some(self.i18n.tf("editor.meta", &[("time", &time_label)]))
         };
         let save_status = if let Some(err) = &self.save_error {
             truncate(err, 28)
@@ -4582,6 +4581,8 @@ impl AppView {
             .text_color(v3::ink());
         let title_input = div().w_full().h(px(32.34)).child(title_field);
 
+        // Prototype `.editor-meta` is a flex row with three spans and `gap: 5px`
+        // (lead "最近编辑 · 54 分钟前" / separator "·" / "84 字").
         let meta_row = div()
             .flex()
             .items_center()
@@ -4589,8 +4590,12 @@ impl AppView {
             .mt(px(7.0))
             .text_size(px(10.5))
             .line_height(px(15.75))
-            .text_color(v3::ink_3())
-            .child(meta_text);
+            .text_color(v3::ink_3());
+        let meta_row = if let Some(lead) = meta_lead {
+            meta_row.child(lead).child("·").child(words_text)
+        } else {
+            meta_row.child(words_text)
+        };
 
         let doc = div()
             .flex()

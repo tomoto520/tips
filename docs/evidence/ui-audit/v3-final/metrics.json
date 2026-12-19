@@ -1847,6 +1847,188 @@
       "v3": 84,
       "cur": 84,
       "previous_cur_before_fix": 116
+    },
+    "editor_meta": {
+      "region_y": [
+        160,
+        176
+      ],
+      "threshold_luma": 200,
+      "measurement": "ink column groups in meta row; gaps = separator.left - prev_ink.right and next_ink.left - separator.right",
+      "v3": {
+        "col_groups": [
+          [
+            15,
+            23
+          ],
+          [
+            25,
+            44
+          ],
+          [
+            46,
+            55
+          ],
+          [
+            62,
+            64
+          ],
+          [
+            72,
+            82
+          ],
+          [
+            86,
+            94
+          ],
+          [
+            96,
+            105
+          ],
+          [
+            107,
+            115
+          ],
+          [
+            126,
+            127
+          ],
+          [
+            138,
+            148
+          ],
+          [
+            152,
+            160
+          ]
+        ],
+        "second_separator_cols": [
+          126,
+          127
+        ],
+        "left_sep_gap_px": 11,
+        "right_sep_gap_px": 11,
+        "words_start_x": 138,
+        "words_end_x": 160
+      },
+      "before_fix": {
+        "col_groups": [
+          [
+            14,
+            23
+          ],
+          [
+            25,
+            44
+          ],
+          [
+            46,
+            55
+          ],
+          [
+            62,
+            64
+          ],
+          [
+            71,
+            82
+          ],
+          [
+            86,
+            116
+          ],
+          [
+            123,
+            125
+          ],
+          [
+            132,
+            143
+          ],
+          [
+            146,
+            155
+          ]
+        ],
+        "second_separator_cols": [
+          123,
+          125
+        ],
+        "left_sep_gap_px": 8,
+        "right_sep_gap_px": 7,
+        "words_start_x": 132,
+        "words_end_x": 155,
+        "words_shift_vs_v3_px": -6,
+        "left_gap_delta_vs_v3": -3,
+        "right_gap_delta_vs_v3": -4
+      },
+      "after_fix": {
+        "col_groups": [
+          [
+            14,
+            23
+          ],
+          [
+            25,
+            44
+          ],
+          [
+            46,
+            55
+          ],
+          [
+            62,
+            64
+          ],
+          [
+            72,
+            82
+          ],
+          [
+            86,
+            94
+          ],
+          [
+            96,
+            105
+          ],
+          [
+            107,
+            115
+          ],
+          [
+            126,
+            128
+          ],
+          [
+            138,
+            149
+          ],
+          [
+            152,
+            161
+          ]
+        ],
+        "second_separator_cols": [
+          126,
+          128
+        ],
+        "left_sep_gap_px": 11,
+        "right_sep_gap_px": 10,
+        "words_start_x": 138,
+        "words_end_x": 161,
+        "words_shift_vs_v3_px": 0,
+        "left_gap_delta_vs_v3": 0,
+        "right_gap_delta_vs_v3": -1
+      },
+      "residual_1px": {
+        "second_separator_width": {
+          "v3": 2,
+          "after": 3
+        },
+        "note": "subpixel/glyph-hinting residual: separator 3px vs 2px => right gap 10 vs 11; \"字\" right edge 161 vs 160. Non-blocking, recorded as requested."
+      },
+      "status": "closed (1px subpixel residual recorded, non-blocking)"
     }
   }
 }
