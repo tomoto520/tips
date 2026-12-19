@@ -41,30 +41,71 @@ embed_resource::compile(rc_file, embed_resource::ParamsIncludeDirs([resource_dir
 其中 `rc_file = resources/windows/gpui.rc`，`resource_dir = resources/windows`，
 `.unwrap()` 位于 `gpui-0.3.0/build.rs:46:10`。`embed-resource 3.0.12` 在 Windows MSVC 下：
 
-- 选择资源编译器：先看 `RC_$TARGET`（`RC_x86_64-pc-windows-msvc`）、
-  `RC_${TARGET//-/_}`（`RC_x86_64_pc_windows_msvc`）、`RC`；若都未设置，则按 `HOST`
-  架构（`x86_64` → x64）从注册表
-  `HKLM\SOFTWARE\Microsoft\Windows Kits\Installed Roots\KitsRoot10` 查找
-  `<root>\bin\<版本>\x64\rc.exe`，再回退到 PATH 中的 `rc.exe`。
-- 实际执行：`rc.exe /fo <OUT_DIR>\<prefix>.lib /I <OUT_DIR> /I <gpui>\resources\windows
-  <gpui>\resources\windows\gpui.rc`（并通过 `cc::windows_registry` 追加 `INCLUDE` 头文件路径；
-  `.lib` 资源通过 `cargo:rustc-link-arg-bins=...` 链接进二进制）。
-- 如果 `rc.exe` 不在 PATH、只命中了 x86/ARM64 的 `rc.exe`，或 x64 Windows SDK 头文件/`INCLUDE`
-  环境缺失，`rc.exe` 以非零码退出，`embed-resource` 返回
-  `Err("RC.EXE failed to compile specified resource file")`，`gpui` 的 `build.rs`
-  随即裸 panic。**这不是 tips 代码错误**。
+- 选择资源编译器优先级（`lib.rs::env_target_and_rc` + `windows_msvc.rs`）：
+  1. `RC_$TARGET`（`RC_x86_64-pc-windows-msvc`）
+  2. `RC_${TARGET//-/_}`（`RC_x86_64_pc_windows_msvc`）
+  3. `RC`
+  4. 注册表：`HKLM\SOFTWARE\Microsoft\Windows Kits\Installed Roots\KitsRoot10`
+     （遍历 `<root>\bin\*` 取**第一个**含 `x64\rc.exe` 的版本目录，readdir **未按版本排序**）
+     → `KitsRoot81`/`KitsRoot` → `CurrentInstallFolder` → vswhom → PATH `rc.exe`
+- 任一 `RC*` 变量存在时，值被直接传给 `Command::new`（不校验扩展名、不附加参数），且
+  embed-resource **跳过自身的 `include_windows_10_kits()`/`cc` INCLUDE 收集**，所以启动器必须自己补齐环境。
+- 实际执行：`rc.exe /fo <OUT_DIR>\gpui.lib /I <OUT_DIR> /I resources\windows
+  resources\windows\gpui.rc`（工作目录为 gpui crate 根；`.lib` 通过
+  `cargo:rustc-link-arg-bins=...` 链接进二进制）。
+- `gpui.rc` 只有 `#define RT_MANIFEST 24` 和 `1 RT_MANIFEST "gpui.manifest.xml"`，**没有 `#include`**；
+  它依赖 `/I resources\windows` 找到同目录的 `gpui.manifest.xml`，不依赖 `windows.h` 等头文件。
+- 报错 `Failed("RC.EXE failed to compile specified resource file")` 表示 rc.exe 已被启动但退出非零；
+  `embed-resource` 用 `.status()` 继承 stdio，**不会吞掉 rc.exe 的 stderr**（Cargo 在 build script 失败块
+  的 `--- stderr` 中显示；只看到 panic 行可能是 rc 无输出或粘贴被截断）。常见根因是 PATH/`RC` 命中错误
+  或损坏的 rc.exe、`KitsRoot10` 版本目录无序选中旧/坏版本、或缺少 x64 MSVC/SDK 环境。**这不是 tips 代码错误**。
 
-#### 构建与运行（推荐包装脚本）
+#### 仓库级自动修复（直接 `cargo run` 已可用）
 
-`scripts/windows-dev.ps1` 会做完整预检并执行传入的 cargo 命令：
+仓库根 [`.cargo/config.toml`](../.cargo/config.toml) 的 `[env]`：
 
-1. 用 `vswhere.exe`（`%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe`）
-   定位 VS 2022 Build Tools（版本 17.x，要求 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64`）；
-2. 调用 VS 的 `VC\Auxiliary\Build\vcvars64.bat`，将其环境变量导入当前进程；
-3. 执行 `where.exe rc.exe`，要求结果包含 `...\x64\rc.exe`，否则直接给出修复指引并退出；
-4. 把校验通过的 x64 路径写入 `RC` / `RC_x86_64-pc-windows-msvc` / `RC_x86_64_pc_windows_msvc`，
-   确保 `embed-resource` 使用 x64 编译器；
-5. 执行传入的命令（不带参数时默认 `cargo run -p tips-app`）。
+```toml
+[env]
+"RC_x86_64-pc-windows-msvc" = { value = 'scripts\win-rc-launcher.cmd', relative = true }
+"RC_x86_64_pc_windows_msvc" = { value = 'scripts\win-rc-launcher.cmd', relative = true }
+```
+
+- `relative = true` 由 Cargo 解析为仓库根绝对路径，在仓库任意子目录运行 `cargo run` 都生效；
+- 只设置 MSVC 目标专用变量（embed-resource 最高优先级），不设置通用 `RC`，因此 Linux/MinGW
+  `x86_64-pc-windows-gnu` 交叉检查仍走 windres；外部显式设置同名 `RC_x86_64-pc-windows-msvc`
+  可覆盖（`force` 默认 false）；
+- `.cmd` 可以作为 `RC`/`RC_$TARGET` 值：Rust std 在 Windows 上识别 `.bat`/`.cmd` 并通过 `cmd.exe`
+  执行（BatBadBut 参数转义修复在 Rust ≥1.77.2；本项目要求 ≥1.100）；
+- `scripts/win-rc-launcher.cmd` 转交 `scripts/win-rc.ps1`（共享库 `scripts/windows-env.ps1`）：
+  - VS Build Tools：`vswhere.exe` 优先（自定义安装路径如 `A:\Apps\VSBuildTools` 仍可被发现）
+    → 注册表 `VS7`/`Setup\Instances`/`Uninstall` → 环境 `VSINSTALLDIR`/`VCINSTALLDIR`/`VCToolsInstallDir`
+    → PATH `cl.exe`，不硬编码任何单机绝对路径；
+  - Windows SDK：`KitsRoot10`/`KitsRoot81`/`KitsRoot` 注册表 → `CurrentInstallFolder` → PATH
+    `where.exe rc.exe`；版本降序选 **x64** rc.exe（x86 仅作最后回退）；
+  - 通过 `VC\Auxiliary\Build\vcvars64.bat` 导入 x64 INCLUDE/PATH/LIB；失败时自行拼接 MSVC include
+    与 SDK Include 目录；最后以精确参数引用执行 rc.exe，原样转发 stdout/stderr/退出码，失败时附带
+    选中路径/来源/INCLUDE/完整命令；
+  - 可用 `TIPS_VS_PATH` / `TIPS_WIN_SDK_ROOT` / `TIPS_RC_PATH` 显式覆盖未注册的自定义路径。
+
+```powershell
+# 推荐：普通 PowerShell/CMD 直接运行
+cargo run
+cargo run -p tips-app
+cargo build -p tips-app
+cargo test --workspace
+```
+
+如果仍失败，先运行诊断并回传完整输出（打印最终选中的 rc.exe 路径/来源/架构/SDK 版本、INCLUDE、
+PATH、模拟 embed-resource 的完整 rc.exe 命令及其 stdout/stderr/退出码，并在 Windows 上经
+`.cmd` 启动器复测）：
+
+```powershell
+just doctor-windows
+# 或
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-doctor.ps1
+```
+
+包装脚本与预检能力保留（带 `vcvars64` 导入与预检，可用于显式控制）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 --check-only
@@ -76,24 +117,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 carg
 安装 `just` 后可用仓库根目录 `justfile`：
 
 ```powershell
-just check-windows   # 仅预检 VS 2022 x64 环境与 rc.exe
+just check-windows   # 仅预检 VS Build Tools x64 环境与 rc.exe
 just run-windows     # cargo run -p tips-app
 just build-windows   # cargo build -p tips-app（可追加 --release）
 just test-windows    # cargo test --workspace
+just doctor-windows  # rc.exe/INCLUDE/模拟 embed-resource 调用诊断
 ```
 
-**直接运行 `cargo run` / `cargo build` 时**，必须先在能提供 x64 MSVC 环境的终端里执行：从开始菜单打开
-**“x64 Native Tools Command Prompt for VS 2022”**，或先执行 `vcvars64.bat`，并确认：
-
-```powershell
-where.exe rc.exe
-# 期望: C:\Program Files (x86)\Windows Kits\10\bin\<版本>\x64\rc.exe
-cargo run -p tips-app
-```
-
-预检失败（找不到 `rc.exe`、只有 x86/ARM64 路径、未安装 VS 2022 或 C++ x64/x86 组件）时，脚本会直接输出
-可复制指引：在 Visual Studio Installer 的 Build Tools 2022 → 修改中勾选“使用 C++ 的桌面开发”与
-Windows SDK 的 Desktop C++ x64/x86 组件，或改用 x64 Native Tools 命令行。
+预检或直接运行失败（缺少 VS Build Tools、C++ x64/x86、Windows SDK x64 rc.exe/Desktop C++ 组件）时，
+按输出中的 winget / Visual Studio Installer 指引修复；`scripts/windows-dev.ps1` 与
+`scripts/windows-doctor.ps1` 都会打印可复制步骤。
 
 原有脚本已自动委托 `windows-dev.ps1` 初始化环境与预检，可继续使用：
 
@@ -105,7 +138,12 @@ pwsh -File scripts\run-windows.ps1 -Release     # 运行并生成 m0-output\wind
 
 > Release 构建还会要求 Windows SDK 的 `fxc.exe` 编译 GPUI D3D11 shader（位于 SDK
 > `bin\<版本>\x64\fxc.exe`，随 `vcvars64.bat` 加入 PATH；也可用 `GPUI_FXC_PATH` 指定）。
-> Windows 真机仍由用户验证。
+> **验证状态（如实标注）**：以上自动修复与诊断脚本已在 Linux 沙箱完成 PowerShell 语法解析、
+> 模拟 VS/SDK/vcvars/PATH/rc.exe 分支与参数引用测试、Cargo `[env]` 注入验证（`relative=true`
+> 绝对路径、任意子目录、MSVC 目标专用、不影响 GNU 交叉目标）；**Windows 真机尚未验证**。
+> 需要用户在 Windows 上执行 `cargo run` 确认；失败则回传 `just doctor-windows` 输出。
+> Linux 交叉编译到 `x86_64-pc-windows-msvc`（`cargo xwin`，用于交叉打包）时，由于 `.cmd`
+> 无法在 Linux 执行，请显式设置 `RC_x86_64-pc-windows-msvc=llvm-rc` 覆盖本仓库配置。
 
 ### macOS（macOS 13+，Apple Silicon 或 Intel）
 
@@ -155,7 +193,9 @@ tips-app [options]
 
 | # | 验证项 | 操作步骤 | 通过标准 |
 |---|--------|----------|----------|
-| W0 | VS 环境预检 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 --check-only` | 输出 `Preflight OK`，`where.exe rc.exe` 为 `...\x64\rc.exe` |
+| W0a | 直接 `cargo run`（自动修复） | 在普通 PowerShell/CMD 仓库根直接执行 `cargo run`（或 `cargo run -p tips-app`） | 不再报 `gpui build.rs:46 ... RC.EXE failed...`，构建并启动应用（**待 Windows 真机确认**） |
+| W0b | 诊断入口 | 若 W0a 失败，运行 `just doctor-windows` 或 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-doctor.ps1` | 打印选中的 rc.exe/INCLUDE/完整模拟命令及 stdout/stderr/退出码；经 `.cmd` 启动器复测成功（**待 Windows 真机确认**） |
+| W0 | VS 环境预检（保留） | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 --check-only` | 输出 `Preflight OK`，选中的 rc.exe 为 `...\x64\rc.exe`（**待 Windows 真机确认**） |
 | W1 | 构建与启动 | 运行 `scripts\run-windows.ps1 -Release` | 进程启动，`report.json` 中 `window.platform="windows"`、`raw_handle` 为 `hwnd:0x...`，窗口可见 |
 | W2 | 无边框窗口 | 观察窗口并截图；用 Spy++/WinSpy 查看窗口样式 | 无标题栏/系统边框；`platform/windows.rs` 通过 `SetWindowLongPtrW(GWL_STYLE)` 去掉 `WS_CAPTION/WS_THICKFRAME/WS_BORDER` 并加 `WS_POPUP`，需确认 GPUI 首帧后样式生效且窗口仍可正常渲染/接收输入 |
 | W3 | 置顶 | 打开资源管理器/记事本并激活；按 Alt+Tab 切换 | 主窗口始终位于其他普通窗口之上；`SetWindowPos(HWND_TOPMOST)` 生效，切换后仍保持 topmost |

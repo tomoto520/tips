@@ -1,0 +1,30 @@
+# Repository-level fix for `gpui 0.3.0` failing with
+#   Failed("RC.EXE failed to compile specified resource file")
+# when running plain `cargo run` from Windows PowerShell/CMD.
+#
+# embed-resource 3.0.12 resolves the resource compiler in this order:
+#   1. RC_<TARGET>                  (e.g. RC_x86_64-pc-windows-msvc)
+#   2. RC_<TARGET with '-' -> '_'>  (e.g. RC_x86_64_pc_windows_msvc)
+#   3. RC
+#   4. Windows SDK registry (KitsRoot10/KitsRoot81/KitsRoot/vswhom) then PATH rc.exe
+# Setting the two target-specific variables below makes Windows MSVC builds use
+# the repository launcher no matter which directory `cargo` is started from.
+# `relative = true` resolves `value` relative to the parent of `.cargo`
+# (the repository root), so the absolute path Cargo passes to build scripts is
+# valid from any subdirectory.
+#
+# We intentionally do NOT set the generic `RC` variable: keeping the override
+# target-specific leaves Linux/MinGW cross-compiles (`x86_64-pc-windows-gnu`
+# uses windres) and other targets on their default resource compiler.
+# `force` is left at its default (false) so an explicit
+# RC_x86_64-pc-windows-msvc in the environment can still override this hook.
+#
+# The launcher (`scripts/win-rc-launcher.cmd` -> `scripts/win-rc.ps1`) finds
+# Visual Studio Build Tools and the Windows SDK on its own (vswhere -> registry
+# -> env/PATH, KitsRoot10/KitsRoot81/KitsRoot -> PATH), imports the x64 MSVC
+# environment, selects the newest x64 rc.exe, and preserves rc.exe's stdout,
+# stderr and exit code.
+
+[env]
+"RC_x86_64-pc-windows-msvc" = { value = 'scripts\win-rc-launcher.cmd', relative = true }
+"RC_x86_64_pc_windows_msvc" = { value = 'scripts\win-rc-launcher.cmd', relative = true }
