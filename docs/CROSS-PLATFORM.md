@@ -17,23 +17,95 @@
 
 ### Windows（Windows 10 1903+ / Windows 11，x64 或 arm64）
 
-- 安装 Visual Studio 2022 Build Tools，勾选 **Desktop development with C++**
-  （MSVC 链接器 + Windows SDK 10.0.19041+）。
+- 安装 **Visual Studio 2022 Build Tools**，勾选 **“使用 C++ 的桌面开发”**
+  （Desktop development with C++，含 MSVC v143 x64/x86 生成工具 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64`）
+  与 **Windows SDK 10.0.19041+**；在“单个组件”中确保安装 **Windows SDK for Desktop C++ x64/x86**
+  （提供 `...\Windows Kits\10\bin\<版本>\x64\rc.exe`）。
+  - 可用 winget 一次安装工作负载（需管理员权限，安装后重开终端）：
+    `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`
 - 安装 Rust：`winget install Rustlang.Rustup` 或 <https://rustup.rs>，然后
-  `rustup default stable`。
+  `rustup default stable`（Rust stable ≥ 1.100）。
 - 可选：GPU 驱动需支持 Vulkan 或 Direct3D 12（GPUI/wgpu 使用）。
-- 构建脚本：
+
+#### 为什么普通终端里 `cargo run` 会报 `RC.EXE` 失败
+
+`gpui 0.3.0` 默认启用 `windows-manifest` feature。其 `build.rs` 在
+`CARGO_CFG_TARGET_OS=windows` 时执行：
+
+```rust
+embed_resource::compile(rc_file, embed_resource::ParamsIncludeDirs([resource_dir]))
+    .manifest_required()
+    .unwrap();
+```
+
+其中 `rc_file = resources/windows/gpui.rc`，`resource_dir = resources/windows`，
+`.unwrap()` 位于 `gpui-0.3.0/build.rs:46:10`。`embed-resource 3.0.12` 在 Windows MSVC 下：
+
+- 选择资源编译器：先看 `RC_$TARGET`（`RC_x86_64-pc-windows-msvc`）、
+  `RC_${TARGET//-/_}`（`RC_x86_64_pc_windows_msvc`）、`RC`；若都未设置，则按 `HOST`
+  架构（`x86_64` → x64）从注册表
+  `HKLM\SOFTWARE\Microsoft\Windows Kits\Installed Roots\KitsRoot10` 查找
+  `<root>\bin\<版本>\x64\rc.exe`，再回退到 PATH 中的 `rc.exe`。
+- 实际执行：`rc.exe /fo <OUT_DIR>\<prefix>.lib /I <OUT_DIR> /I <gpui>\resources\windows
+  <gpui>\resources\windows\gpui.rc`（并通过 `cc::windows_registry` 追加 `INCLUDE` 头文件路径；
+  `.lib` 资源通过 `cargo:rustc-link-arg-bins=...` 链接进二进制）。
+- 如果 `rc.exe` 不在 PATH、只命中了 x86/ARM64 的 `rc.exe`，或 x64 Windows SDK 头文件/`INCLUDE`
+  环境缺失，`rc.exe` 以非零码退出，`embed-resource` 返回
+  `Err("RC.EXE failed to compile specified resource file")`，`gpui` 的 `build.rs`
+  随即裸 panic。**这不是 tips 代码错误**。
+
+#### 构建与运行（推荐包装脚本）
+
+`scripts/windows-dev.ps1` 会做完整预检并执行传入的 cargo 命令：
+
+1. 用 `vswhere.exe`（`%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe`）
+   定位 VS 2022 Build Tools（版本 17.x，要求 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64`）；
+2. 调用 VS 的 `VC\Auxiliary\Build\vcvars64.bat`，将其环境变量导入当前进程；
+3. 执行 `where.exe rc.exe`，要求结果包含 `...\x64\rc.exe`，否则直接给出修复指引并退出；
+4. 把校验通过的 x64 路径写入 `RC` / `RC_x86_64-pc-windows-msvc` / `RC_x86_64_pc_windows_msvc`，
+   确保 `embed-resource` 使用 x64 编译器；
+5. 执行传入的命令（不带参数时默认 `cargo run -p tips-app`）。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 --check-only
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 cargo run -p tips-app
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 cargo build -p tips-app
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 cargo test --workspace
+```
+
+安装 `just` 后可用仓库根目录 `justfile`：
+
+```powershell
+just check-windows   # 仅预检 VS 2022 x64 环境与 rc.exe
+just run-windows     # cargo run -p tips-app
+just build-windows   # cargo build -p tips-app（可追加 --release）
+just test-windows    # cargo test --workspace
+```
+
+**直接运行 `cargo run` / `cargo build` 时**，必须先在能提供 x64 MSVC 环境的终端里执行：从开始菜单打开
+**“x64 Native Tools Command Prompt for VS 2022”**，或先执行 `vcvars64.bat`，并确认：
+
+```powershell
+where.exe rc.exe
+# 期望: C:\Program Files (x86)\Windows Kits\10\bin\<版本>\x64\rc.exe
+cargo run -p tips-app
+```
+
+预检失败（找不到 `rc.exe`、只有 x86/ARM64 路径、未安装 VS 2022 或 C++ x64/x86 组件）时，脚本会直接输出
+可复制指引：在 Visual Studio Installer 的 Build Tools 2022 → 修改中勾选“使用 C++ 的桌面开发”与
+Windows SDK 的 Desktop C++ x64/x86 组件，或改用 x64 Native Tools 命令行。
+
+原有脚本已自动委托 `windows-dev.ps1` 初始化环境与预检，可继续使用：
 
 ```powershell
 pwsh -File scripts\build-windows.ps1            # release
 pwsh -File scripts\build-windows.ps1 -DebugMode # debug
+pwsh -File scripts\run-windows.ps1 -Release     # 运行并生成 m0-output\windows\report.json
 ```
 
-- 运行并生成 M0 报告（默认 `m0-output\windows\report.json`，附带 peer 窗口用于吸附验证）：
-
-```powershell
-pwsh -File scripts\run-windows.ps1 -Release
-```
+> Release 构建还会要求 Windows SDK 的 `fxc.exe` 编译 GPUI D3D11 shader（位于 SDK
+> `bin\<版本>\x64\fxc.exe`，随 `vcvars64.bat` 加入 PATH；也可用 `GPUI_FXC_PATH` 指定）。
+> Windows 真机仍由用户验证。
 
 ### macOS（macOS 13+，Apple Silicon 或 Intel）
 
@@ -83,6 +155,7 @@ tips-app [options]
 
 | # | 验证项 | 操作步骤 | 通过标准 |
 |---|--------|----------|----------|
+| W0 | VS 环境预检 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-dev.ps1 --check-only` | 输出 `Preflight OK`，`where.exe rc.exe` 为 `...\x64\rc.exe` |
 | W1 | 构建与启动 | 运行 `scripts\run-windows.ps1 -Release` | 进程启动，`report.json` 中 `window.platform="windows"`、`raw_handle` 为 `hwnd:0x...`，窗口可见 |
 | W2 | 无边框窗口 | 观察窗口并截图；用 Spy++/WinSpy 查看窗口样式 | 无标题栏/系统边框；`platform/windows.rs` 通过 `SetWindowLongPtrW(GWL_STYLE)` 去掉 `WS_CAPTION/WS_THICKFRAME/WS_BORDER` 并加 `WS_POPUP`，需确认 GPUI 首帧后样式生效且窗口仍可正常渲染/接收输入 |
 | W3 | 置顶 | 打开资源管理器/记事本并激活；按 Alt+Tab 切换 | 主窗口始终位于其他普通窗口之上；`SetWindowPos(HWND_TOPMOST)` 生效，切换后仍保持 topmost |
