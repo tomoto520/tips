@@ -5473,15 +5473,19 @@ impl AppView {
         for (theme_key, label_key, icon_name) in themes {
             let active = self.theme_name == theme_key;
             let label = self.i18n.t(label_key);
+            let is_system_theme = theme_key == "system";
             let mut preview = div()
+                .relative()
                 .w_full()
                 .h(px(54.0))
-                .rounded(px(9.0))
-                .border_1()
-                .border_color(rgba(0x281E0F1A))
-                .overflow_hidden()
-                .flex()
-                .flex_col();
+                .when(!is_system_theme, |el| {
+                    el.rounded(px(9.0))
+                        .border_1()
+                        .border_color(rgba(0x281E0F1A))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                });
             let (bar_bg, bar_border, dot, dot_opacity, pill, body_bg, line1, line2, line1_grad) =
                 match theme_key {
                     "light" => (
@@ -5518,13 +5522,6 @@ impl AppView {
                         true,
                     ),
                 };
-            if theme_key == "system" {
-                preview = preview.bg(linear_gradient(
-                    135.0,
-                    linear_color_stop(rgb(0xF4EFE5), 0.495),
-                    linear_color_stop(rgb(0x191A18), 0.505),
-                ));
-            }
             let mut bar = div()
                 .w_full()
                 .h(px(13.0))
@@ -5572,32 +5569,135 @@ impl AppView {
                     .rounded(px(2.0))
                     .bg(line1)
             };
-            preview = preview
+            let bar = bar
+                .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(dot_opacity))
+                .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(dot_opacity))
+                .child(div().flex_1())
+                .child(div().w(px(12.0)).h(px(3.0)).rounded(px(1.5)).bg(pill));
+            let body = body
+                .child(line1_el)
                 .child(
-                    bar.child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(dot_opacity))
-                        .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(dot_opacity))
-                        .child(div().flex_1())
-                        .child(div().w(px(12.0)).h(px(3.0)).rounded(px(1.5)).bg(pill)),
+                    div()
+                        .w(relative(0.86))
+                        .h(px(3.0))
+                        .rounded(px(1.5))
+                        .bg(line2)
+                        .opacity(0.65),
                 )
                 .child(
-                    body.child(line1_el)
-                        .child(
-                            div()
-                                .w(relative(0.86))
-                                .h(px(3.0))
-                                .rounded(px(1.5))
-                                .bg(line2)
-                                .opacity(0.65),
-                        )
-                        .child(
-                            div()
-                                .w(relative(0.44))
-                                .h(px(3.0))
-                                .rounded(px(1.5))
-                                .bg(line2)
-                                .opacity(0.65),
-                        ),
+                    div()
+                        .w(relative(0.44))
+                        .h(px(3.0))
+                        .rounded(px(1.5))
+                        .bg(line2)
+                        .opacity(0.65),
                 );
+            if is_system_theme {
+                // Match prototype `.tp-system`: diagonal gradient over the
+                // padding box (with aspect-corrected GPUI angle), children
+                // rounded to the 9px preview corners, and the 1px border ring
+                // sampling the repeated gradient edges (top=bottom row,
+                // left=right column, bottom=top row, right=left column).
+                let preview_w = ((width - 40.0) / 3.0 - 13.0).max(40.0);
+                let preview_h = 54.0;
+                let inner_w = preview_w - 2.0;
+                let inner_h = preview_h - 2.0;
+                let gradient_angle = v3::gpui_css_gradient_angle(135.0, preview_w, preview_h);
+                let edge_light = rgb(0xF4EFE5);
+                let edge_dark = rgb(0x191A18);
+                let top_dark_x = ((2.0 + (inner_w - inner_h) * 0.5) / preview_w).clamp(0.0, 1.0) * preview_w;
+                let bottom_dark_x =
+                    ((1.0 + inner_w * 0.5 + inner_h * 0.5) / preview_w).clamp(0.0, 1.0) * preview_w;
+                let strip_x = 9.0;
+                let strip_w = (preview_w - strip_x * 2.0).max(1.0);
+                let top_split = ((top_dark_x - strip_x) / strip_w).clamp(0.0, 1.0);
+                let bottom_split = ((bottom_dark_x - strip_x) / strip_w).clamp(0.0, 1.0);
+                let bar = bar.rounded_tl(px(8.0)).rounded_tr(px(8.0));
+                preview = preview
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w(px(preview_w))
+                            .h(px(preview_h))
+                            .rounded(px(9.0))
+                            .bg(linear_gradient(
+                                gradient_angle,
+                                linear_color_stop(rgb(0xF4EFE5), 0.495),
+                                linear_color_stop(rgb(0x191A18), 0.505),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(1.0))
+                            .left(px(1.0))
+                            .w(px(inner_w))
+                            .h(px(inner_h))
+                            .flex()
+                            .flex_col()
+                            .child(bar)
+                            .child(body),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(px(strip_x))
+                            .w(px(strip_w))
+                            .h(px(1.0))
+                            .bg(linear_gradient(
+                                90.0,
+                                linear_color_stop(edge_light, (top_split - 0.004).max(0.0)),
+                                linear_color_stop(edge_dark, (top_split + 0.004).min(1.0)),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(preview_h - 1.0))
+                            .left(px(strip_x))
+                            .w(px(strip_w))
+                            .h(px(1.0))
+                            .bg(linear_gradient(
+                                90.0,
+                                linear_color_stop(edge_light, (bottom_split - 0.004).max(0.0)),
+                                linear_color_stop(edge_dark, (bottom_split + 0.004).min(1.0)),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(7.0))
+                            .left_0()
+                            .w(px(1.0))
+                            .h(px(39.0))
+                            .bg(edge_dark),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(7.0))
+                            .left(px(preview_w - 1.0))
+                            .w(px(1.0))
+                            .h(px(41.0))
+                            .bg(edge_light),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w(px(preview_w))
+                            .h(px(preview_h))
+                            .rounded(px(9.0))
+                            .border_1()
+                            .border_color(rgba(0x281E0F1A)),
+                    );
+            } else {
+                preview = preview.child(bar).child(body);
+            }
             let mut tile = div()
                 .id(SharedString::from(format!("theme-tile-{theme_key}")))
                 .relative()

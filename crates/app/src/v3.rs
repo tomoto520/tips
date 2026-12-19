@@ -704,27 +704,89 @@ pub fn hotkey_keys(binding: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn word_count(body: &str) -> usize {
-    // The prototype counts CJK characters individually plus whitespace-
-    // separated latin words; close enough for the editor meta line.
-    let mut count = 0usize;
-    let mut in_word = false;
-    for ch in body.chars() {
-        if ch.is_whitespace() {
-            in_word = false;
-        } else if is_cjk(ch) {
-            count += 1;
-            in_word = false;
-        } else if !in_word {
-            count += 1;
-            in_word = true;
-        }
+/// Convert a CSS `linear-gradient` angle (0° = top, clockwise) into the angle
+/// GPUI's renderer needs for a `width x height` box.
+///
+/// GPUI's gradient shader scales the shorter-side component of the direction
+/// vector by `short / long`. Cardinal angles are unchanged, but diagonals are
+/// skewed: CSS `135deg` on a 101x54 preview renders at about 62° instead of
+/// 45°. Invert that scale so the pixel-space direction matches CSS.
+pub fn gpui_css_gradient_angle(css_deg: f32, width: f32, height: f32) -> f32 {
+    if width <= 0.0 || height <= 0.0 {
+        return css_deg.rem_euclid(360.0);
     }
-    count
+    let rad = css_deg.to_radians();
+    // CSS gradient direction in pixel space (x right, y down).
+    let dx = rad.sin();
+    let dy = -rad.cos();
+    let (mut vx, mut vy) = (dx, dy);
+    if width > height {
+        vy /= height / width;
+    } else {
+        vx /= width / height;
+    }
+    let len = (vx * vx + vy * vy).sqrt();
+    if len <= f32::EPSILON {
+        return css_deg.rem_euclid(360.0);
+    }
+    let angle = (vx / len).atan2(-(vy / len)).to_degrees();
+    angle.rem_euclid(360.0)
 }
 
-fn is_cjk(ch: char) -> bool {
-    matches!(ch as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
+pub fn word_count(body: &str) -> usize {
+    // Mirrors prototype `wordCount`: stripMarkdown -> drop `assets/...`
+    // tokens -> count CJK chars in \u3400-\u9fff plus ASCII alphanumeric
+    // words (apostrophe/’/hyphen allowed inside a word). Punctuation and
+    // image markdown do not count.
+    let clean = strip_markdown(body);
+    let clean = drop_asset_tokens(&clean);
+    let chars: Vec<char> = clean.chars().collect();
+    let mut cjk = 0usize;
+    let mut latin = 0usize;
+    let mut in_word = false;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        let code = ch as u32;
+        if (0x3400..=0x9fff).contains(&code) {
+            cjk += 1;
+            in_word = false;
+            i += 1;
+            continue;
+        }
+        if ch.is_ascii_alphanumeric() {
+            if !in_word {
+                latin += 1;
+                in_word = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_word && matches!(ch, '\'' | '’' | '-') {
+            if i + 1 < chars.len() && chars[i + 1].is_ascii_alphanumeric() {
+                i += 1;
+                continue;
+            }
+        }
+        in_word = false;
+        i += 1;
+    }
+    cjk + latin
+}
+
+fn drop_asset_tokens(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find("assets/") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + "assets/".len()..];
+        let end = after
+            .find(char::is_whitespace)
+            .unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -762,5 +824,21 @@ mod tests {
             "列表 第一项 第二项"
         );
         assert_eq!(word_count("你好 world"), 3);
+        assert_eq!(
+            word_count("你好，世界！Don't stop—well-known 2026。"),
+            8
+        );
+        assert_eq!(
+            word_count("![图](assets/x.png)\n\n## 标题\n正文 assets/foo.png 结束"),
+            6
+        );
+        // GPUI gradient angle conversion (aspect ratios).
+        assert!((gpui_css_gradient_angle(90.0, 101.3, 54.0) - 90.0).abs() < 0.01);
+        assert!((gpui_css_gradient_angle(0.0, 101.3, 54.0) - 0.0).abs() < 0.01);
+        assert!((gpui_css_gradient_angle(135.0, 100.0, 100.0) - 135.0).abs() < 0.01);
+        let wide = gpui_css_gradient_angle(135.0, 98.333, 52.0);
+        assert!((wide - 152.14).abs() < 0.05, "wide={wide}");
+        let tall = gpui_css_gradient_angle(135.0, 52.0, 98.333);
+        assert!((tall - 117.86).abs() < 0.05, "tall={tall}");
     }
 }
