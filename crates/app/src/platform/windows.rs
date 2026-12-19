@@ -1,7 +1,7 @@
 //! Windows window chrome via Win32 APIs (requires real-machine verification).
 
 use anyhow::{Result, bail};
-use gpui::Window;
+use gpui::{ResizeEdge, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GWL_STYLE, HWND_NOTOPMOST, HWND_TOPMOST, SW_RESTORE, SWP_FRAMECHANGED,
@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_SYSMENU, WS_THICKFRAME,
 };
 
-use super::{ChromeInfo, nc_lparam};
+use super::{ChromeInfo, nc_lparam, resize_hit_test_code};
 
 fn hwnd(window: &Window) -> Result<isize> {
     let handle = HasWindowHandle::window_handle(window)
@@ -147,6 +147,37 @@ pub fn start_window_drag(window: &Window) -> Result<()> {
             hwnd as _,
             WM_NCLBUTTONDOWN,
             HTCAPTION as usize,
+            nc_lparam(pt.x, pt.y),
+        );
+    }
+    Ok(())
+}
+
+/// Start a native 8-direction window resize loop from a custom edge handle.
+///
+/// GPUI's `PlatformWindow::start_window_resize` is a no-op on Windows; mirror
+/// the drag recipe and send `WM_NCLBUTTONDOWN` with the matching `HT*` code so
+/// `DefWindowProcW` runs the OS resize loop (with minimum-size and DPI
+/// constraints applied by the window manager).
+pub fn start_window_resize(window: &Window, edge: ResizeEdge) -> Result<()> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, SendMessageW, WM_NCLBUTTONDOWN,
+    };
+
+    let hwnd = hwnd(window)?;
+    let hit_test = resize_hit_test_code(edge);
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            bail!("GetCursorPos failed before window resize");
+        }
+        let _ = ReleaseCapture();
+        SendMessageW(
+            hwnd as _,
+            WM_NCLBUTTONDOWN,
+            hit_test as usize,
             nc_lparam(pt.x, pt.y),
         );
     }

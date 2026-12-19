@@ -6,7 +6,7 @@
 //! API, so they live here behind a small shared interface.
 
 use anyhow::Result;
-use gpui::{Bounds, Pixels, Window};
+use gpui::{Bounds, Pixels, ResizeEdge, Window};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -131,6 +131,47 @@ pub fn start_window_drag(window: &Window) -> Result<()> {
     }
 }
 
+/// Begin an interactive window resize from a custom edge/corner handle.
+///
+/// GPUI 0.3.0 implements `start_window_resize` for X11/Wayland and macOS, but
+/// `gpui_platform_windows` inherits the trait's empty default implementation
+/// (a no-op). Windows therefore goes through Win32
+/// `ReleaseCapture` + `WM_NCLBUTTONDOWN` with the matching `HT*` hit-test code.
+pub fn start_window_resize(window: &Window, edge: ResizeEdge) -> Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        window.start_window_resize(edge);
+        Ok(())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::start_window_resize(window, edge)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (window, edge);
+        anyhow::bail!("unsupported platform")
+    }
+}
+
+/// Map a GPUI resize edge to the Win32 `HT*` hit-test code expected by
+/// `WM_NCLBUTTONDOWN`. Values match `winuser.h`:
+/// HTLEFT=10, HTRIGHT=11, HTTOP=12, HTTOPLEFT=13, HTTOPRIGHT=14,
+/// HTBOTTOM=15, HTBOTTOMLEFT=16, HTBOTTOMRIGHT=17.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn resize_hit_test_code(edge: ResizeEdge) -> i32 {
+    match edge {
+        ResizeEdge::Left => 10,
+        ResizeEdge::Right => 11,
+        ResizeEdge::Top => 12,
+        ResizeEdge::TopLeft => 13,
+        ResizeEdge::TopRight => 14,
+        ResizeEdge::Bottom => 15,
+        ResizeEdge::BottomLeft => 16,
+        ResizeEdge::BottomRight => 17,
+    }
+}
+
 /// Pack physical screen coordinates into the LPARAM expected by
 /// `WM_NCLBUTTONDOWN` / `WM_NCHITTEST` (low word = x, high word = y).
 #[cfg(any(target_os = "windows", test))]
@@ -149,6 +190,26 @@ mod tests {
         let packed = nc_lparam(-10, -20) as usize;
         assert_eq!(packed & 0xffff, 0xfff6);
         assert_eq!((packed >> 16) & 0xffff, 0xffec);
+    }
+
+    #[test]
+    fn resize_hit_test_codes_cover_all_eight_directions() {
+        let cases = [
+            (ResizeEdge::Left, 10),
+            (ResizeEdge::Right, 11),
+            (ResizeEdge::Top, 12),
+            (ResizeEdge::TopLeft, 13),
+            (ResizeEdge::TopRight, 14),
+            (ResizeEdge::Bottom, 15),
+            (ResizeEdge::BottomLeft, 16),
+            (ResizeEdge::BottomRight, 17),
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for (edge, expected) in cases {
+            assert_eq!(resize_hit_test_code(edge), expected, "edge={edge:?}");
+            assert!(seen.insert(expected), "duplicate HT code {expected}");
+        }
+        assert_eq!(seen.len(), 8);
     }
 }
 

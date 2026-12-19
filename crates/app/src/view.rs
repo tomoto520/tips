@@ -60,7 +60,7 @@ use gpui_component::{
 };
 
 const AUTOSAVE_DELAY_MS: u64 = 450;
-const MIN_OPACITY_PERCENT: u32 = 70;
+const MIN_OPACITY_PERCENT: u32 = 0;
 const DEFAULT_OPACITY_PERCENT: u32 = 100;
 const OPACITY_STEP_PERCENT: u32 = 5;
 const DEFAULT_FONT_SIZE: u32 = 14;
@@ -124,7 +124,7 @@ impl SliderKind {
     fn range(self) -> (f32, f32, f32) {
         match self {
             SliderKind::FontSize => (13.0, 18.0, 1.0),
-            SliderKind::Opacity => (70.0, 100.0, 5.0),
+            SliderKind::Opacity => (0.0, 100.0, 5.0),
         }
     }
 }
@@ -630,9 +630,12 @@ impl AppView {
         report.snap.threshold_px = snap_threshold;
         report.snap.peer_bounds = peer_bounds.map(|r| [r.x, r.y, r.w, r.h]);
         report.theme = initial_theme.clone();
-        let opacity_percent = parse_opacity_setting(
-            db.get_setting("opacity").ok().flatten().as_deref(),
-        );
+        let opacity_raw = db.get_setting("opacity").ok().flatten();
+        let opacity_percent = parse_visible_opacity_setting(opacity_raw.as_deref());
+        if parse_opacity_setting(opacity_raw.as_deref()) == 0 {
+            let _ = db.set_setting("opacity", &opacity_percent.to_string());
+            log::info!("stored 0% window opacity reset to {opacity_percent}% on startup");
+        }
         let font_size =
             parse_font_size_setting(db.get_setting("font_size").ok().flatten().as_deref());
         let debug_terminal_enabled = parse_bool_setting(
@@ -975,7 +978,7 @@ impl AppView {
                                 "global hotkey pressed (count={})",
                                 view.hotkey_count
                             );
-                            view.wake_and_focus(window, "hotkey");
+                            view.wake_and_focus(window, "hotkey", cx);
                             #[cfg(feature = "gpui-component-ui")]
                             view.toggle_quick_capture(window, cx);
                             changed = true;
@@ -988,17 +991,17 @@ impl AppView {
                             cx.quit();
                         } else if event.id == MENU_SHOW_ID {
                             log::info!("tray menu: show");
-                            view.wake_and_focus(window, "tray show");
+                            view.wake_and_focus(window, "tray show", cx);
                             changed = true;
                         } else if event.id == MENU_QUICK_NOTE_ID {
                             log::info!("tray menu: quick note");
-                            view.wake_and_focus(window, "tray quick note");
+                            view.wake_and_focus(window, "tray quick note", cx);
                             #[cfg(feature = "gpui-component-ui")]
                             view.open_quick_capture(QuickKind::Note, window, cx);
                             changed = true;
                         } else if event.id == MENU_QUICK_TODO_ID {
                             log::info!("tray menu: quick todo");
-                            view.wake_and_focus(window, "tray quick todo");
+                            view.wake_and_focus(window, "tray quick todo", cx);
                             #[cfg(feature = "gpui-component-ui")]
                             view.open_quick_capture(QuickKind::Todo, window, cx);
                             changed = true;
@@ -1009,12 +1012,12 @@ impl AppView {
                             changed = true;
                         } else if event.id == MENU_SETTINGS_ID {
                             log::info!("tray menu: settings");
-                            view.wake_and_focus(window, "tray settings");
+                            view.wake_and_focus(window, "tray settings", cx);
                             view.set_tab(Tab::Settings, cx);
                             changed = true;
                         } else if event.id == MENU_DEBUG_ID {
                             log::info!("tray menu: debug terminal");
-                            view.wake_and_focus(window, "tray debug terminal");
+                            view.wake_and_focus(window, "tray debug terminal", cx);
                             view.set_debug_terminal(true, cx);
                             #[cfg(feature = "gpui-component-ui")]
                             view.term_input
@@ -1039,6 +1042,7 @@ impl AppView {
                         );
                         view.report.instance.wake_requests += wake_requests;
                         view.report.instance.last_wake_ms = Some(now_ms());
+                        view.recover_hidden_opacity(window, "instance wake", cx);
                         window.activate_window();
                         match platform::show_and_focus(window, view.pinned) {
                             Ok(()) => {
@@ -1891,9 +1895,11 @@ impl AppView {
     }
 
     fn sync_preferences_from_db(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let opacity = parse_opacity_setting(
-            self.db.get_setting("opacity").ok().flatten().as_deref(),
-        );
+        let opacity_raw = self.db.get_setting("opacity").ok().flatten();
+        let opacity = parse_visible_opacity_setting(opacity_raw.as_deref());
+        if parse_opacity_setting(opacity_raw.as_deref()) == 0 {
+            let _ = self.db.set_setting("opacity", &opacity.to_string());
+        }
         let font_size = parse_font_size_setting(
             self.db.get_setting("font_size").ok().flatten().as_deref(),
         );
@@ -1963,7 +1969,25 @@ impl AppView {
         cx.notify();
     }
 
-    fn wake_and_focus(&mut self, window: &mut Window, context: &str) {
+    fn recover_hidden_opacity(
+        &mut self,
+        _window: &mut Window,
+        context: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.opacity_percent != 0 {
+            return;
+        }
+        self.set_opacity_percent(DEFAULT_OPACITY_PERCENT, cx);
+        #[cfg(feature = "gpui-component-ui")]
+        self.opacity_slider.update(cx, |state, cx| {
+            state.set_value(DEFAULT_OPACITY_PERCENT as f32, _window, cx);
+        });
+        log::info!("window opacity recovered from 0% via {context}");
+    }
+
+    fn wake_and_focus(&mut self, window: &mut Window, context: &str, cx: &mut Context<Self>) {
+        self.recover_hidden_opacity(window, context, cx);
         window.activate_window();
         if let Err(err) = platform::show_and_focus(window, self.pinned) {
             let message = format!("{err:#}");
@@ -2025,9 +2049,13 @@ impl AppView {
     ) -> bool {
         self.report.ui.resize_events += 1;
         self.report.ui.last_resize_edge = Some(label.to_string());
-        self.report.write(self.report_path.as_deref());
         log::info!("window resize started: edge={label}");
-        window.start_window_resize(edge);
+        if let Err(err) = platform::start_window_resize(window, edge) {
+            let message = format!("{err:#}");
+            log::error!("window resize failed: {message}");
+            self.report.errors.push(format!("resize: {message}"));
+        }
+        self.report.write(self.report_path.as_deref());
         cx.notify();
         true
     }
@@ -3445,7 +3473,7 @@ impl AppView {
                 def.icon
             };
             let is_new_note = ctx == ActionCtx::Main && def.id == "new-note";
-            let tint = if active {
+            let tint = if active || is_new_note {
                 v3::accent_strong()
             } else {
                 v3::ink_2()
@@ -3462,7 +3490,6 @@ impl AppView {
                 .cursor_pointer()
                 .text_color(tint)
                 .when(active, |el| el.bg(v3::accent_soft()))
-                .when(is_new_note, |el| el.bg(v3::bg()).shadow(v3::shadow_brand()))
                 .when(!active, |el| {
                     el.hover(move |s| {
                         if def.danger {
@@ -3924,7 +3951,6 @@ impl AppView {
 
     #[cfg(feature = "gpui-component-ui")]
     fn render_notes(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let heading = self.i18n.t("notes.heading");
         let untitled = self.i18n.t("notes.untitled");
         let query = self.note_search_query.clone();
         let has_query = !query.trim().is_empty();
@@ -3943,37 +3969,13 @@ impl AppView {
             excerpt_size * 1.62
         };
 
-        let action_bar = self.render_action_bar(ActionCtx::Main, None, width, cx);
-        let head = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .h(px(40.0))
-            .flex_shrink_0()
-            .pt(px(4.0))
-            .pb(px(6.0))
-            .px(px(2.0))
-            .child(
-                div()
-                    .relative()
-                    .top(px(-5.0))
-                    .font_family(v3::serif_font())
-                    .text_size(px(22.0))
-                    .line_height(px(24.2))
-                    .font_weight(FontWeight(600.0))
-                    .text_color(v3::ink())
-                    .child(heading),
-            )
-            .child(action_bar);
-
         let mut search = div()
             .flex()
             .items_center()
             .gap(px(6.0))
             .h(px(34.0))
-            .w_full()
-            .flex_shrink_0()
+            .flex_1()
+            .min_w(px(0.0))
             .pl(px(9.0))
             .pr(px(7.0))
             .rounded(px(10.0))
@@ -4039,6 +4041,20 @@ impl AppView {
                 );
         }
 
+        let action_bar = self.render_action_bar(ActionCtx::Main, None, width, cx);
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .h(px(40.0))
+            .flex_shrink_0()
+            .pt(px(3.0))
+            .pb(px(3.0))
+            .px(px(2.0))
+            .child(search)
+            .child(action_bar);
+
         let visible_notes: Vec<Note> = notes
             .iter()
             .filter(|note| note_matches_query(note, &query))
@@ -4052,8 +4068,7 @@ impl AppView {
             .pt(px(2.0))
             .px(px(12.0))
             .pb(px(12.0))
-            .child(head)
-            .child(search);
+            .child(head);
 
         if empty {
             let hint = self
@@ -5027,8 +5042,8 @@ impl AppView {
             .child(
                 div()
                     .id("todo-add-plus")
-                    .size(px(24.0))
-                    .rounded(px(8.0))
+                    .size(px(30.0))
+                    .rounded(px(9.0))
                     .bg(v3::accent_soft())
                     .text_color(v3::accent_strong())
                     .flex()
@@ -5040,7 +5055,7 @@ impl AppView {
                         this.todo_input
                             .update(cx, |state, cx| state.focus(window, cx));
                     }))
-                    .child(action_icon("plus").size(px(13.0))),
+                    .child(action_icon("plus").size(px(15.0))),
             )
             .child(
                 div().flex_1().min_w(px(0.0)).flex().items_center().child(
@@ -6809,7 +6824,7 @@ impl AppView {
                         &[("v", &applied.to_string())],
                     ));
                 } else {
-                    out("usage: opacity <70-100>".to_string());
+                    out("usage: opacity <0-100>".to_string());
                 }
             }
             "pin" => {
@@ -7432,7 +7447,6 @@ impl AppView {
             self.i18n.t("theme.light")
         };
         let app_name = self.i18n.t("app.name");
-        let notes_heading = self.i18n.t("notes.heading");
         let untitled = self.i18n.t("notes.untitled");
         let todos_heading = self.i18n.t("todos.heading");
         let empty_notes = self.i18n.t("notes.empty");
@@ -7532,12 +7546,6 @@ impl AppView {
                             .bg(card_bg)
                             .text_xs()
                             .children(lines.into_iter().map(|line| div().child(line))),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(notes_heading),
                     )
                     .child(if notes.is_empty() {
                         div()
@@ -7860,6 +7868,17 @@ fn parse_opacity_setting(raw: Option<&str>) -> u32 {
     raw.and_then(|value| value.trim().parse::<u32>().ok())
         .map(normalize_opacity)
         .unwrap_or(DEFAULT_OPACITY_PERCENT)
+}
+
+/// A persisted/restored 0% opacity would leave the window completely invisible
+/// with no visible controls; reset it to the default on startup or restore.
+fn parse_visible_opacity_setting(raw: Option<&str>) -> u32 {
+    let parsed = parse_opacity_setting(raw);
+    if parsed == 0 {
+        DEFAULT_OPACITY_PERCENT
+    } else {
+        parsed
+    }
 }
 
 fn normalize_font_size(value: u32) -> u32 {
@@ -8428,14 +8447,20 @@ mod tests {
 
     #[test]
     fn opacity_and_font_settings_are_normalized_and_parsed() {
-        assert_eq!(normalize_opacity(0), 70);
+        assert_eq!(normalize_opacity(0), 0);
+        assert_eq!(normalize_opacity(2), 0);
+        assert_eq!(normalize_opacity(3), 5);
         assert_eq!(normalize_opacity(72), 70);
         assert_eq!(normalize_opacity(73), 75);
         assert_eq!(normalize_opacity(75), 75);
         assert_eq!(normalize_opacity(120), 100);
         assert_eq!(parse_opacity_setting(None), 100);
+        assert_eq!(parse_opacity_setting(Some("0")), 0);
         assert_eq!(parse_opacity_setting(Some("70")), 70);
         assert_eq!(parse_opacity_setting(Some("bad")), 100);
+        assert_eq!(parse_visible_opacity_setting(Some("0")), 100);
+        assert_eq!(parse_visible_opacity_setting(Some("5")), 5);
+        assert_eq!(parse_visible_opacity_setting(None), 100);
 
         assert_eq!(normalize_font_size(11), 13);
         assert_eq!(normalize_font_size(15), 14);
