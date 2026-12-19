@@ -13,18 +13,25 @@
 # (the repository root), so the absolute path Cargo passes to build scripts is
 # valid from any subdirectory.
 #
-# We intentionally do NOT set the generic `RC` variable: keeping the override
-# target-specific leaves Linux/MinGW cross-compiles (`x86_64-pc-windows-gnu`
-# uses windres) and other targets on their default resource compiler.
-# `force` is left at its default (false) so an explicit
-# RC_x86_64-pc-windows-msvc in the environment can still override this hook.
+# `force = true` guarantees the repository launcher is used even if an external
+# RC_x86_64-pc-windows-msvc / RC_x86_64_pc_windows_msvc variable happens to be
+# set in the environment.
 #
-# The launcher (`scripts/win-rc-launcher.cmd` -> `scripts/win-rc.ps1`) finds
-# Visual Studio Build Tools and the Windows SDK on its own (vswhere -> registry
-# -> env/PATH, KitsRoot10/KitsRoot81/KitsRoot -> PATH), imports the x64 MSVC
-# environment, selects the newest x64 rc.exe, and preserves rc.exe's stdout,
-# stderr and exit code.
+# We intentionally do NOT set the generic `RC` variable:
+#   - it leaves Linux/MinGW cross-compiles (`x86_64-pc-windows-gnu` uses
+#     windres) and other targets on their default resource compiler;
+#   - it keeps the user's existing `RC` (e.g. a custom SDK install such as
+#     A:\Apps\WinSDK\bin\10.0.26100.0\x64\rc.exe) intact so the launcher can
+#     pick it as its first candidate.
+#
+# The launcher (`scripts/win-rc-launcher.cmd` -> `scripts/win-rc.ps1`) tries
+# TIPS_RC_PATH, the user's RC, TIPS_WIN_SDK_ROOT, custom <Apps>\WinSDK /
+# WindowsKits\10 roots, the SDK root inferred from INCLUDE, WindowsSdkDir,
+# registry KitsRoot10/KitsRoot81/KitsRoot, CurrentInstallFolder and PATH. It
+# keeps existing INCLUDE entries, completes missing SDK/MSVC include dirs, and
+# on any failure prints TIPS-RC-ERROR: to stderr + stdout and writes
+# target\win-rc-last.log.
 
 [env]
-"RC_x86_64-pc-windows-msvc" = { value = 'scripts\win-rc-launcher.cmd', relative = true }
-"RC_x86_64_pc_windows_msvc" = { value = 'scripts\win-rc-launcher.cmd', relative = true }
+"RC_x86_64-pc-windows-msvc" = { value = 'scripts\win-rc-launcher.cmd', relative = true, force = true }
+"RC_x86_64_pc_windows_msvc" = { value = 'scripts\win-rc-launcher.cmd', relative = true, force = true }

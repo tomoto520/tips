@@ -3,9 +3,10 @@
 # NOTE: A plain `cargo run` in Windows PowerShell/CMD now works on its own:
 #   .cargo/config.toml sets RC_x86_64-pc-windows-msvc / RC_x86_64_pc_windows_msvc
 #   (embed-resource 3.0.12 priority: RC_<TARGET> > RC_<TARGET with _> > RC >
-#   Windows SDK registry/PATH) to scripts/win-rc-launcher.cmd, which locates
-#   VS Build Tools + Windows SDK, imports the x64 environment and runs the
-#   newest x64 rc.exe with stdout/stderr/exit code preserved.
+#   Windows SDK registry/PATH; force=true) to scripts/win-rc-launcher.cmd, which
+#   first uses a valid $env:RC, then locates Windows SDK rc.exe (including
+#   custom A:\Apps installs), keeps/completes INCLUDE, and runs candidates in
+#   priority order with stdout/stderr/exit code and TIPS-RC-ERROR diagnostics.
 # This wrapper remains for explicit preflight and x64 environment setup.
 #
 # Usage (from any directory):
@@ -112,21 +113,20 @@ foreach ($candidate in @($toolchain.VsCandidates)) {
 
 if (-not $toolchain.Vs) {
     if (@($toolchain.VsCandidates).Count -gt 0) {
-        Show-PreflightGuidance '找到候选 Visual Studio 目录，但缺少 VC\Auxiliary\Build\vcvars64.bat（请修复 Build Tools 的 C++ x64/x86 生成工具组件）。'
+        Write-Host 'WARN: 找到候选 Visual Studio 目录，但缺少 VC\Auxiliary\Build\vcvars64.bat；将不导入 vcvars64，继续使用已有的 $env:RC / 自定义 SDK rc.exe。' -ForegroundColor Yellow
     } else {
-        Show-PreflightGuidance '未找到 Visual Studio Build Tools 2022/2026（vswhere 与注册表均未返回可用实例）。'
+        Write-Host 'WARN: 未找到 Visual Studio Build Tools 2022/2026（vswhere 与注册表均未返回可用实例）；将使用已有的 $env:RC / 自定义 SDK rc.exe。' -ForegroundColor Yellow
     }
-    exit 1
-}
-Write-Host "==> Visual Studio: $($toolchain.Vs.Path) [来源: $($toolchain.Vs.Source)]"
-Write-Host "==> vcvars64.bat: $($toolchain.VcVarsPath)"
-
-if ($toolchain.VcVarsResult) {
-    if (-not $toolchain.VcVarsResult.Ok) {
-        Show-PreflightGuidance ("vcvars64.bat 初始化失败（退出码 $($toolchain.VcVarsResult.ExitCode): $($toolchain.VcVarsResult.Reason)）。请修复 Visual Studio Build Tools 的 C++ x64/x86 组件。")
-        exit 1
+} else {
+    Write-Host "==> Visual Studio: $($toolchain.Vs.Path) [来源: $($toolchain.Vs.Source)]"
+    Write-Host "==> vcvars64.bat: $($toolchain.VcVarsPath)"
+    if ($toolchain.VcVarsResult) {
+        if (-not $toolchain.VcVarsResult.Ok) {
+            Write-Host ("WARN: vcvars64.bat 初始化失败（退出码 $($toolchain.VcVarsResult.ExitCode): $($toolchain.VcVarsResult.Reason)）；继续使用已有的 $env:RC / 自定义 SDK rc.exe。") -ForegroundColor Yellow
+        } else {
+            Write-Host "==> vcvars64 导入环境变量数量: $($toolchain.VcVarsResult.Imported)"
+        }
     }
-    Write-Host "==> vcvars64 导入环境变量数量: $($toolchain.VcVarsResult.Imported)"
 }
 
 $targetArch = Get-TipsEnvVar 'VSCMD_ARG_TGT_ARCH'
@@ -138,13 +138,21 @@ if ($targetArch) {
     }
 }
 
+Write-Host ("==> env:RC: " + [string]$toolchain.EnvRcPath + " (存在=" + [string]$toolchain.EnvRcExists + ", 指向自身=" + [string]$toolchain.EnvRcIsSelf + ")")
+if (@($toolchain.RejectedCandidates).Count -gt 0) {
+    Write-Host "==> 被拒绝的 rc.exe 候选:"
+    foreach ($rejected in @($toolchain.RejectedCandidates)) {
+        Write-Host ("    $($rejected.Path) [来源: $($rejected.Source)] $($rejected.Reason)")
+    }
+}
+
 if (-not $toolchain.RcPath) {
     $hint = ''
     if (@($toolchain.RcCandidates).Count -gt 0) {
         $paths = @($toolchain.RcCandidates | ForEach-Object { $_.Path + ' (' + $_.Arch + ')' })
         $hint = '候选 rc.exe 均不可用: ' + ($paths -join '; ')
     } else {
-        $hint = '未在 Windows SDK 注册表 (KitsRoot10/KitsRoot81/KitsRoot)、vcvars64 环境或 PATH 中找到 rc.exe。'
+        $hint = '未在 $env:RC、TIPS_RC_PATH、TIPS_WIN_SDK_ROOT、自定义 <Apps> SDK 根、INCLUDE、WindowsSdkDir、Windows SDK 注册表 (KitsRoot10/KitsRoot81/KitsRoot)、vcvars64 环境或 PATH 中找到 rc.exe。'
     }
     Show-PreflightGuidance ("找不到可用的 rc.exe: " + $hint)
     exit 1
@@ -165,9 +173,10 @@ foreach ($warning in @($toolchain.Warnings)) {
 }
 
 # Pin rc.exe for embed-resource (it checks RC_$TARGET > RC_${TARGET//-/_} > RC > registry/PATH).
-# Note: .cargo/config.toml also points the target-specific RC variables at
-# scripts\win-rc-launcher.cmd; with force=false, these process-level values
-# take precedence while this wrapper is active.
+# Note: .cargo/config.toml points the target-specific RC variables at
+# scripts\win-rc-launcher.cmd with force=true, so Cargo will still route
+# through the launcher; the launcher then adopts this RC value as its first
+# candidate.
 [Environment]::SetEnvironmentVariable('RC', $toolchain.RcPath, 'Process')
 [Environment]::SetEnvironmentVariable('RC_x86_64-pc-windows-msvc', $toolchain.RcPath, 'Process')
 [Environment]::SetEnvironmentVariable('RC_x86_64_pc_windows_msvc', $toolchain.RcPath, 'Process')

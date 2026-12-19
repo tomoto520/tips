@@ -5,67 +5,91 @@
 #   rc.exe /fo <OUT_DIR>\gpui.lib /I <OUT_DIR> /I resources\windows resources\windows\gpui.rc
 #
 # This script:
-#   1. Locates Visual Studio Build Tools + Windows SDK (no hard-coded paths).
-#   2. Imports the x64 environment (vcvars64.bat) or builds INCLUDE from
-#      MSVC + Windows SDK headers itself.
-#   3. Picks the newest x64 rc.exe (x86 only as a last-resort fallback).
-#   4. Runs it with stdout/stderr/exit code preserved. On failure it prints the
-#      exact rc.exe path, INCLUDE, command line and rc.exe's own stderr so the
-#      panic in gpui/build.rs no longer hides the real diagnostic.
+#   1. Uses the user's own RC env var first when it is a real file and not our
+#      own launcher (recursion guard); if it fails, falls back to discovery.
+#   2. Locates Windows SDK rc.exe via TIPS_RC_PATH -> env RC -> TIPS_WIN_SDK_ROOT
+#      -> custom <Apps>\WinSDK / WindowsKits\10 roots -> INCLUDE -> WindowsSdkDir
+#      -> registry KitsRoot10/KitsRoot81/KitsRoot -> CurrentInstallFolder -> PATH.
+#   3. Keeps any INCLUDE entries already present and completes missing ones from
+#      the SDK root (um/shared/ucrt/winrt/cppwinrt) and MSVC include dirs.
+#   4. Tries candidates in priority order, preserving every failed attempt.
+#   5. Never fails silently: every error prints TIPS-RC-ERROR: lines to BOTH
+#      stderr and stdout AND writes target\win-rc-last.log with the selected
+#      path, full command line, INCLUDE, raw stdout/stderr and exit code.
 #
 # Compatible with Windows PowerShell 5.1 and PowerShell 7+.
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows-env.ps1')
 
-function Write-TipsStderr {
-    param([string]$Text)
-    [Console]::Error.WriteLine($Text)
-}
-
 $rcArgs = @($args | ForEach-Object { [string]$_ })
+$workingDir = (Get-Location).Path
+$logPath = Get-TipsDefaultLogPath
+$toolchain = $null
 
 try {
-    $toolchain = Resolve-TipsWindowsToolchain
-} catch {
-    Write-TipsStderr ("TIPS-WIN-RC: 解析 Visual Studio / Windows SDK 环境失败: " + $_.Exception.Message)
-    foreach ($line in @(Get-TipsWindowsGuidanceLines)) { Write-TipsStderr $line }
-    exit 1
-}
-
-if (-not $toolchain.RcPath) {
-    Write-TipsStderr 'TIPS-WIN-RC: 找不到可用的 rc.exe。'
-    foreach ($warning in @($toolchain.Warnings)) {
-        if ($warning) { Write-TipsStderr ("TIPS-WIN-RC: " + $warning) }
+    $depth = 0
+    $depthRaw = Get-TipsEnvVar 'TIPS_RC_LAUNCHER_DEPTH'
+    if ($depthRaw) {
+        try { $depth = [int]$depthRaw } catch { $depth = 0 }
     }
-    foreach ($line in @(Get-TipsWindowsGuidanceLines)) { Write-TipsStderr $line }
+    if ($depth -gt 4) {
+        throw ('launcher recursion detected (TIPS_RC_LAUNCHER_DEPTH=' + $depth + ')')
+    }
+
+    $toolchain = Resolve-TipsWindowsToolchain
+    $run = Invoke-TipsRcCompile -Toolchain $toolchain -Arguments $rcArgs -WorkingDirectory $workingDir
+
+    if ($run.Success) {
+        $last = $run.SelectedAttempt
+        if ($last.StdOut) { [Console]::Out.Write($last.StdOut) }
+        if ($last.StdErr) { [Console]::Error.Write($last.StdErr) }
+
+        $logLines = @()
+        $logLines += ('TIPS-RC-OK: ' + $last.CommandLine)
+        $logLines += ('TIPS-RC-OK: cwd=' + $workingDir)
+        $logLines += ('TIPS-RC-OK: rc=' + $last.Path + ' source=' + $last.Source + ' arch=' + $last.Arch + ' sdk=' + $last.SdkRoot + ' sdkVersion=' + $last.SdkVersion + ' rcVersion=' + $last.RcVersion + ' exitCode=' + $last.ExitCode)
+        $logLines += ('TIPS-RC-OK: INCLUDE=' + $last.Include)
+
+        if ($toolchain) {
+            foreach ($rejected in @($toolchain.RejectedCandidates)) {
+                $message = 'TIPS-RC-WARN: rejected candidate path=' + [string]$rejected.Path + ' source=' + [string]$rejected.Source + ' reason=' + [string]$rejected.Reason
+                $logLines += $message
+                if ([string]$rejected.Source -eq 'env:RC' -or [string]$rejected.Source -eq 'TIPS_RC_PATH') {
+                    try { [Console]::Error.WriteLine($message) } catch { }
+                }
+            }
+        }
+
+        foreach ($attempt in @($run.Attempts)) {
+            if ($attempt.Success) { continue }
+            $errFlat = ([string]$attempt.StdErr).Replace("`r", ' ').Replace("`n", ' | ').Trim()
+            if ($errFlat.Length -gt 400) { $errFlat = $errFlat.Substring(0, 400) + '...' }
+            $outFlat = ([string]$attempt.StdOut).Replace("`r", ' ').Replace("`n", ' | ').Trim()
+            if ($outFlat.Length -gt 400) { $outFlat = $outFlat.Substring(0, 400) + '...' }
+            $message = 'TIPS-RC-WARN: failed candidate path=' + [string]$attempt.Path + ' source=' + [string]$attempt.Source + ' exitCode=' + [string]$attempt.ExitCode + ' error=' + [string]$attempt.Error + ' stderr=' + $errFlat + ' stdout=' + $outFlat
+            $logLines += $message
+            try { [Console]::Error.WriteLine($message) } catch { }
+        }
+
+        $logText = ($logLines -join "`r`n")
+        if ($logText -ne '') { $logText += "`r`n" }
+        $null = Write-TipsLogText -Path $logPath -Text $logText
+        exit 0
+    }
+
+    $reason = '所有 rc.exe 候选均执行失败'
+    if (@($run.Attempts).Count -eq 0) {
+        $reason = '找不到可用的 rc.exe（没有候选）'
+    }
+    $lines = @(New-TipsRcFailureLines -Toolchain $toolchain -Attempts @($run.Attempts) -Arguments $rcArgs -WorkingDirectory $workingDir -LogPath $logPath -Reason $reason)
+    $null = Write-TipsRcDiagnosticLines -Lines $lines -LogPath $logPath
+    $code = [int]$run.ExitCode
+    if ($code -le 0) { $code = 1 }
+    exit $code
+} catch {
+    $exceptionText = ($_ | Out-String)
+    $lines = @(New-TipsRcFailureLines -Toolchain $toolchain -Attempts @() -Arguments $rcArgs -WorkingDirectory $workingDir -LogPath $logPath -Reason ('未处理异常: ' + $_.Exception.Message) -ExceptionText $exceptionText)
+    $null = Write-TipsRcDiagnosticLines -Lines $lines -LogPath $logPath
     exit 1
 }
-
-if ($toolchain.RcArch -eq 'x86') {
-    Write-TipsStderr ("TIPS-WIN-RC: 警告：未找到 x64 rc.exe，回退使用 x86 版本: " + $toolchain.RcPath)
-}
-
-$workingDir = (Get-Location).Path
-$run = Invoke-TipsRcExe -RcPath $toolchain.RcPath -Arguments $rcArgs -WorkingDirectory $workingDir
-
-if ($run.Error) {
-    Write-TipsStderr ("TIPS-WIN-RC: 启动 rc.exe 失败: " + $run.Error)
-    Write-TipsStderr ("  rc.exe: " + $toolchain.RcPath + " (来源: " + $toolchain.RcSource + ")")
-    Write-TipsStderr ("  命令: `"" + $toolchain.RcPath + "`" " + $run.ArgumentLine)
-    exit 1
-}
-
-if ($run.StdOut) { [Console]::Out.Write($run.StdOut) }
-if ($run.StdErr) { [Console]::Error.Write($run.StdErr) }
-
-if ($run.ExitCode -ne 0) {
-    Write-TipsStderr ''
-    Write-TipsStderr ("TIPS-WIN-RC: rc.exe 退出码 " + $run.ExitCode)
-    Write-TipsStderr ("  rc.exe: " + $toolchain.RcPath + " (来源: " + $toolchain.RcSource + ")")
-    Write-TipsStderr ("  INCLUDE: " + $toolchain.Include)
-    Write-TipsStderr ("  命令: `"" + $toolchain.RcPath + "`" " + $run.ArgumentLine)
-    Write-TipsStderr '  请运行并回传诊断输出: just doctor-windows'
-}
-
-exit $run.ExitCode
