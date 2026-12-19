@@ -14,7 +14,7 @@ path = "src/main.rs"
 [features]
 default = ["gpui-component-ui"]
 # Uses gpui-component 1.0.0 (Root, Theme, Textarea, Markdown TextView).
-gpui-component-ui = ["dep:gpui-component"]
+gpui-component-ui = ["dep:gpui-component", "dep:gpui-kit-assets"]
 # Pure GPUI fallback path with no gpui-component dependency.
 fallback-ui = []
 
@@ -29,9 +29,11 @@ raw-window-handle.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component = { workspace = true, optional = true }
+gpui-kit-assets = { workspace = true, optional = true }
 tray-icon.workspace = true
 global-hotkey.workspace = true
 rfd = "=0.18.0"
+time = { version = "0.3.55", features = ["local-offset"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb.workspace = true
@@ -40,6 +42,7 @@ x11rb.workspace = true
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",

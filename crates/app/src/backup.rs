@@ -794,7 +794,7 @@ mod tests {
         assert!(dest.join("images").join("used.png").is_file());
         assert!(dest.join("backup.json").is_file());
         let backed = Database::open(&dest.join("tips.db")).unwrap();
-        assert_eq!(backed.schema_version().unwrap(), 3);
+        assert_eq!(backed.schema_version().unwrap(), 4);
         assert_eq!(backed.list_notes().unwrap().len(), 2);
         assert_eq!(backed.list_todos().unwrap().len(), 1);
         assert_eq!(backed.get_note(1).unwrap().unwrap().title, "First");
@@ -817,7 +817,7 @@ mod tests {
 
         let summary = restore_into_db(&mut db, &data_dir, &backup_dir).unwrap();
         assert_eq!(summary.format, "backup");
-        assert_eq!(summary.schema_version, 3);
+        assert_eq!(summary.schema_version, 4);
         assert_eq!(summary.notes, 2);
         assert_eq!(summary.todos, 1);
         assert_eq!(summary.images_restored, vec!["orphan.png", "used.png"]);
@@ -893,7 +893,7 @@ mod tests {
         let cli_summary = restore_data(&backup_dir, &fresh).unwrap();
         assert_eq!(cli_summary.format, "backup");
         assert_eq!(cli_summary.notes, 2);
-        assert_eq!(cli_summary.schema_version, 3);
+        assert_eq!(cli_summary.schema_version, 4);
         assert!(PathBuf::from(cli_summary.pre_restore_backup.unwrap()).is_dir());
         let fresh_db = Database::open(&fresh.join("tips.db")).unwrap();
         assert_eq!(fresh_db.list_notes().unwrap().len(), 2);

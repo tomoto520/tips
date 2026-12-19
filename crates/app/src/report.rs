@@ -1,5 +1,6 @@
 //! Machine-readable M0 verification report written by the running app.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -97,6 +98,39 @@ pub struct InstanceReport {
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
+pub struct UiReport {
+    pub opacity_percent: u32,
+    pub font_size: u32,
+    pub font_rem_size: u32,
+    pub font_family: String,
+    pub pinned: bool,
+    pub snap_enabled: bool,
+    pub resolved_theme: String,
+    pub debug_terminal_enabled: bool,
+    pub debug_terminal_visible: bool,
+    pub debug_terminal_forced: bool,
+    pub terminal_commands: u32,
+    pub quick_capture_open: bool,
+    pub quick_capture_kind: String,
+    pub layout_mode: String,
+    pub active_tab: String,
+    pub drag_events: u32,
+    pub resize_events: u32,
+    pub last_resize_edge: Option<String>,
+    pub window_resizable: bool,
+    pub min_window_width: f64,
+    pub min_window_height: f64,
+    pub action_bar_capacity: u32,
+    pub pinned_actions: BTreeMap<String, Vec<String>>,
+    pub action_menu_open: Option<String>,
+    pub format_actions: u32,
+    pub last_format_action: Option<String>,
+    pub minimize_events: u32,
+    pub note_search_query: String,
+    pub visible_note_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct BackupReport {
     pub on_startup: bool,
     pub daily: bool,
@@ -162,6 +196,7 @@ pub struct Report {
     pub autostart: AutostartReport,
     pub instance: InstanceReport,
     pub backup: BackupReport,
+    pub ui: UiReport,
     pub snap: SnapReport,
     pub hotkey_events: Vec<HotkeyEvent>,
     pub tray_events: u32,

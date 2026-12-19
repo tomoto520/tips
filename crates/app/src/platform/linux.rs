@@ -52,13 +52,14 @@ fn set_borderless(conn: &RustConnection, xid: u32) -> Result<()> {
     Ok(())
 }
 
-fn set_above(conn: &RustConnection, screen_num: usize, xid: u32) -> Result<()> {
+fn set_above(conn: &RustConnection, screen_num: usize, xid: u32, enabled: bool) -> Result<()> {
     let root = conn.setup().roots[screen_num].root;
     let net_wm_state = intern(conn, "_NET_WM_STATE")?;
     let above = intern(conn, "_NET_WM_STATE_ABOVE")?;
-    // EWMH _NET_WM_STATE client message: action=1 (ADD), property 1=ABOVE,
-    // property 2=0, source indication=1 (normal application).
-    let data = ClientMessageData::from([1u32, above, 0, 1, 0]);
+    // EWMH _NET_WM_STATE client message: action=1 (ADD) or 0 (REMOVE),
+    // property 1=ABOVE, property 2=0, source indication=1 (normal app).
+    let action = if enabled { 1u32 } else { 0u32 };
+    let data = ClientMessageData::from([action, above, 0, 1, 0]);
     let event = ClientMessageEvent::new(32, xid, net_wm_state, data);
     // Only send the EWMH client message; the window manager is responsible
     // for updating _NET_WM_STATE, which lets us verify it actually accepted
@@ -77,7 +78,7 @@ pub fn apply_borderless_and_topmost(window: &Window) -> Result<ChromeInfo> {
     let xid = x11_window(window)?;
     let (conn, screen_num) = connect()?;
     set_borderless(&conn, xid).context("setting _MOTIF_WM_HINTS for borderless window")?;
-    set_above(&conn, screen_num, xid).context("requesting _NET_WM_STATE_ABOVE")?;
+    set_above(&conn, screen_num, xid, true).context("requesting _NET_WM_STATE_ABOVE")?;
     conn.flush().ok();
     conn.sync().ok();
     Ok(ChromeInfo {
@@ -102,14 +103,36 @@ pub fn apply_borderless(window: &Window) -> Result<ChromeInfo> {
     })
 }
 
-pub fn show_and_focus(window: &Window) -> Result<()> {
+/// Add or remove the EWMH `_NET_WM_STATE_ABOVE` hint at runtime.
+pub fn set_topmost(window: &Window, enabled: bool) -> Result<()> {
+    let xid = x11_window(window)?;
+    let (conn, screen_num) = connect()?;
+    set_above(&conn, screen_num, xid, enabled).with_context(|| {
+        if enabled {
+            "requesting _NET_WM_STATE_ABOVE".to_string()
+        } else {
+            "clearing _NET_WM_STATE_ABOVE".to_string()
+        }
+    })?;
+    conn.flush().ok();
+    conn.sync().ok();
+    Ok(())
+}
+
+pub fn show_and_focus(window: &Window, pinned: bool) -> Result<()> {
     let xid = x11_window(window)?;
     let (conn, screen_num) = connect()?;
     let root = conn.setup().roots[screen_num].root;
-    // Re-assert borderless + always-on-top, raise in the stacking order, then
-    // ask the WM to activate/unminimize via EWMH _NET_ACTIVE_WINDOW.
+    // Re-assert borderless chrome, keep/restore always-on-top only when the
+    // user has pinned the window, raise it, then ask the WM to activate it.
     set_borderless(&conn, xid).context("re-applying _MOTIF_WM_HINTS")?;
-    set_above(&conn, screen_num, xid).context("re-applying _NET_WM_STATE_ABOVE")?;
+    if pinned {
+        set_above(&conn, screen_num, xid, true).context("re-applying _NET_WM_STATE_ABOVE")?;
+    }
+    // Restore the window if it was minimized before raising and activating it.
+    conn.map_window(xid)?
+        .check()
+        .context("mapping X11 window")?;
     let aux = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
     conn.configure_window(xid, &aux)?
         .check()

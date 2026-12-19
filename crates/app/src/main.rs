@@ -1,6 +1,9 @@
 //! Tips — M0 technical validation app (GPUI 0.3.0).
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod autostart;
+mod debug_terminal;
 mod backup;
 mod hotkey;
 mod images;
@@ -10,6 +13,7 @@ mod platform;
 mod report;
 mod single_instance;
 mod tray;
+mod v3;
 mod view;
 
 use std::path::PathBuf;
@@ -17,8 +21,9 @@ use std::str::FromStr;
 
 use anyhow::{Context as _, Result};
 use gpui::{
-    App, AppContext as _, Bounds, Context, Render, SharedString, Window, WindowBounds,
-    WindowDecorations, WindowKind, WindowOptions, div, point, prelude::*, px, rgb, size,
+    App, AppContext as _, Bounds, Context, Render, SharedString, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowKind, WindowOptions, div, point, prelude::*, px, rgb,
+    size,
 };
 use tips_core::db::Database;
 use tips_core::i18n::{I18n, Locale};
@@ -50,6 +55,7 @@ struct Args {
     no_tray: bool,
     no_hotkey: bool,
     no_single_instance: bool,
+    debug_terminal: bool,
     install_autostart: bool,
     remove_autostart: bool,
     backup: Option<PathBuf>,
@@ -74,6 +80,7 @@ impl Default for Args {
             no_tray: false,
             no_hotkey: false,
             no_single_instance: false,
+            debug_terminal: false,
             install_autostart: false,
             remove_autostart: false,
             backup: None,
@@ -88,6 +95,7 @@ fn normalize_theme(value: &str) -> Option<&'static str> {
     match value.trim().to_ascii_lowercase().as_str() {
         "light" => Some("light"),
         "dark" => Some("dark"),
+        "system" => Some("system"),
         _ => None,
     }
 }
@@ -163,7 +171,7 @@ fn parse_args() -> Result<Args, String> {
             "--theme" => {
                 let value = iter.next().ok_or("--theme requires a value")?;
                 let normalized = normalize_theme(&value).ok_or_else(|| {
-                    format!("invalid --theme `{value}` (expected light or dark)")
+                    format!("invalid --theme `{value}` (expected light, dark or system)")
                 })?;
                 args.theme = Some(normalized.to_string());
             }
@@ -189,6 +197,7 @@ fn parse_args() -> Result<Args, String> {
             "--no-tray" => args.no_tray = true,
             "--no-hotkey" => args.no_hotkey = true,
             "--no-single-instance" => args.no_single_instance = true,
+            "--debug-terminal" => args.debug_terminal = true,
             "--install-autostart" => args.install_autostart = true,
             "--remove-autostart" => args.remove_autostart = true,
             "--backup" => {
@@ -219,7 +228,7 @@ fn parse_args() -> Result<Args, String> {
                      Options:\n\
                        --data-dir <DIR>          SQLite data directory (default: XDG data dir)\n\
                        --locale <zh-CN|en>       UI language (default: saved setting or zh-CN)\n\
-                       --theme <light|dark>      UI theme (default: saved setting or light)\n\
+                       --theme <light|dark|system>  UI theme (default: saved setting or light)\n\
                        --report <FILE>           Write JSON verification report\n\
                        --peer-window             Open a second window as a snapping target\n\
                        --snap-threshold <PX>     Edge snap threshold in logical px (default: 12)\n\
@@ -228,6 +237,7 @@ fn parse_args() -> Result<Args, String> {
                        --no-tray                 Skip tray initialization\n\
                        --no-hotkey               Skip global hotkey registration\n\
                        --no-single-instance      Disable the data-dir instance lock and IPC wake\n\
+                       --debug-terminal          Show the in-app debug terminal (off by default)\n\
                        --install-autostart       Write the OS autostart entry and exit\n\
                        --remove-autostart        Remove the OS autostart entry and exit\n\
                        --backup <DIR>            Back up SQLite + images + manifest to DIR and exit\n\
@@ -356,10 +366,7 @@ fn bounds_from_rect(rect: Rect) -> Bounds<gpui::Pixels> {
 }
 
 fn main() {
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("info,gpui=info"),
-    )
-    .init();
+    debug_terminal::init_logging("info,gpui=info");
 
     let args = match parse_args() {
         Ok(args) => args,
@@ -649,6 +656,8 @@ fn main() {
     report.write(args.report.as_deref());
 
     let app = gpui_platform::application();
+    #[cfg(feature = "gpui-component-ui")]
+    let app = app.with_assets(gpui_kit_assets::Assets);
     app.run(move |cx: &mut App| {
         #[cfg(feature = "gpui-component-ui")]
         {
@@ -820,7 +829,8 @@ fn main() {
             show: true,
             is_movable: true,
             is_resizable: true,
-            window_min_size: Some(size(px(320.), px(480.))),
+            window_min_size: Some(size(px(360.), px(480.))),
+            window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
         };
 
@@ -832,6 +842,7 @@ fn main() {
         let data_dir = args.data_dir.clone();
         let initial_theme = effective_theme.clone();
         let initial_hotkey_binding = hotkey_binding.clone();
+        let debug_terminal_forced = args.debug_terminal;
 
         cx.open_window(main_options, move |window, cx| {
             let view = cx.new(|cx| {
@@ -851,8 +862,14 @@ fn main() {
                     peer_bounds,
                     snap_threshold,
                     requested_origin,
+                    debug_terminal_forced,
                     Vec::new(),
                 )
+            });
+            let view_for_close = view.clone();
+            window.on_window_should_close(cx, move |_window, cx| {
+                view_for_close.update(cx, |view, cx| view.flush_before_close(cx));
+                true
             });
             #[cfg(feature = "gpui-component-ui")]
             {

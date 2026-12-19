@@ -446,9 +446,9 @@ report = json.load(open(sys.argv[1]))
 tray = report["tray"]
 locale = sys.argv[2]
 expected = (
-    ["显示窗口", "新建笔记", "打开待办", "设置", "退出"]
+    ["打开 tips", "快速记录笔记", "新建待办", "取消置顶", "设置", "调试终端", "退出 tips"]
     if locale == "zh-CN"
-    else ["Show window", "New note", "Open todos", "Settings", "Quit"]
+    else ["Open tips", "Quick capture note", "New todo", "Unpin window", "Settings", "Debug terminal", "Quit tips"]
 )
 ok = (
     tray["initialized"] is True
@@ -468,6 +468,8 @@ if [[ "$TRAY_INIT" == "true" ]]; then
   fi
   SWITCH_LOCALE="en"
   if [[ "$LOCALE" != "zh-CN" ]]; then SWITCH_LOCALE="zh-CN"; fi
+  xdotool key Escape >/dev/null 2>&1 || true # close quick capture opened by the global hotkey
+  sleep 0.4
   read -r CX CY <<< "$(xwin_xy "$MAIN")"
   xdotool mousemove "$((CX + 328))" "$((CY + 45))" click 1 >/dev/null 2>&1 || true
   sleep 0.9
