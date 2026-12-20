@@ -5,7 +5,8 @@
 # pinnable action bars:
 #   1. 360px English settings: font buttons remain clickable; checkbox labels
 #      are clickable and checked checkboxes render their check icon.
-#   2. Todos: title click toggles completion; Add keeps input focus; checked
+#   2. Todos: in the v3 prototype the title text is non-interactive and the
+#      checkbox button toggles completion; Add keeps input focus; checked
 #      state renders the icon.
 #   3. 360px image dialog: fits the content area, Escape / backdrop dismiss it
 #      and return keyboard focus to the editor.
@@ -13,8 +14,8 @@
 #   5. Restore sync: restoring a backup refreshes theme/locale/font/opacity/
 #      debug-terminal/schedule in the live UI and report.
 #   6. Window close: pending autosave is flushed before exit.
-#   7. Keyboard focus: Tab reaches action bars, tabs and note cards; Enter
-#      activates them.
+#   7. Keyboard focus: Tab reaches tabs and note cards; Enter/Space activates;
+#      arrow keys move card focus/selection; focus rings are visible.
 #   8. v2 action bars: single header pin with pinned/unpinned states, pin
 #      state/type descriptions, overflow menu open/close (Esc + backdrop),
 #      pin-to-bar toggle with persistence, live capacity (380=2, 700=3),
@@ -280,9 +281,15 @@ if start_app "s2-notes-360" 360 680; then
   sleep 0.6
   check_eq "s2 todo add keeps focus and Enter adds" \
     "$(db_get "$DATA/tips.db" 'select count(*) from todos')" "3"
-  click_rel 110 315 # click the first todo title (Call mom; v3 row)
+  # v3 prototype: only `.todo-check` (and the todo action menu) toggles
+  # completion; `.todo-text` is non-interactive.
+  click_rel 110 315 # click the first todo title area (Call mom; v3 row)
   sleep 0.5
-  check_eq "s2 todo title click toggles completion" \
+  check_eq "s2 todo title click stays non-interactive in v3" \
+    "$(db_get "$DATA/tips.db" "select completed from todos where title='Call mom'")" "0"
+  click_rel 57 315 # click the first todo checkbox (v3 row)
+  sleep 0.5
+  check_eq "s2 todo checkbox click toggles completion" \
     "$(db_get "$DATA/tips.db" "select completed from todos where title='Call mom'")" "1"
   shot "04-todos-completed-360"
 
@@ -554,8 +561,8 @@ fi
 
 # --- Session 5: keyboard focus for tabs and note cards ---------------------
 if start_app "s5-keyboard-tabs" 360 680; then
-  # Tab order from a fresh window: Pin, Settings, "...", language, Notes, Todos.
-  for _ in 1 2 3 4 5 6; do
+  # v3 Tab order on the notes list: Notes tab, Todos tab, search input, cards.
+  for _ in 1 2; do
     press_key Tab
     sleep 0.15
   done
@@ -566,17 +573,24 @@ if start_app "s5-keyboard-tabs" 360 680; then
   check_eq "s5 keyboard activates Todos tab" \
     "$(jget "$REPORT" ui.active_tab)" "todos"
   shot "12-keyboard-todos-active"
+  press_key shift+Tab
+  sleep 0.2
+  press_key space
+  sleep 0.5
+  check_eq "s5 keyboard Space activates Notes tab" \
+    "$(jget "$REPORT" ui.active_tab)" "notes"
 else
   record "s5 launch" FAIL "app failed to start"
 fi
 
 if start_app "s5-keyboard-cards" 360 680; then
-  # Fresh order: Pin, Settings, "...", language, Notes, Todos, Settings tab,
-  # New note, New todo, "...", Search, card 1, card 2.
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
+  # Fresh v3 order: Notes tab, Todos tab, Search, card 1, card 2.
+  for _ in 1 2 3 4; do
     press_key Tab
     sleep 0.12
   done
+  press_key Down
+  sleep 0.25
   shot "13-keyboard-focus-note-card"
   press_key Return
   sleep 0.5

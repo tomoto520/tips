@@ -251,7 +251,7 @@ Linux 自动化验收脚本（已按 schema v4 / v3 布局更新，2026-12-20 �
 
 - `scripts/verify-linux.sh`：schema v4（`newly_applied=[1,2,3,4]`）与当前托盘/动态语言断言；
 - `scripts/verify-mvp-linux.sh`：v3 笔记/编辑器/待办/设置/图片/恢复/调试终端/滑杆/拖拽与 CLI；
-- `scripts/verify-ui-audit-linux.sh`：v3 动作栏、菜单、搜索、格式、恢复、最小化；仍保留真实交互回归项（待办标题点击/键盘 Tab 导航）不弱化断言。
+- `scripts/verify-ui-audit-linux.sh`：v3 动作栏、菜单、搜索、格式、恢复、最小化；待办按 v3 原型仅勾选框/动作菜单切换完成（标题非交互），Tab/方向键/Enter/Space 键盘焦点与可见焦点环已覆盖。
 
 云端 Linux 环境为 Xorg + xfwm4（无合成器、无真实托盘宿主），以下项需在真实桌面补验：
 
