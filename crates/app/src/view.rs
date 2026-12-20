@@ -521,6 +521,9 @@ pub struct AppView {
     action_menu: Option<ActionMenuState>,
     action_menu_return_focus: Option<FocusHandle>,
     root_focus: FocusHandle,
+    notes_tab_focus: FocusHandle,
+    todos_tab_focus: FocusHandle,
+    note_card_focus: HashMap<i64, FocusHandle>,
     action_bar_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     settings_scroll: ScrollHandle,
     note_search_query: String,
@@ -1163,6 +1166,9 @@ impl AppView {
             action_menu: None,
             action_menu_return_focus: None,
             root_focus: cx.focus_handle(),
+            notes_tab_focus: cx.focus_handle().tab_stop(true),
+            todos_tab_focus: cx.focus_handle().tab_stop(true),
+            note_card_focus: HashMap::new(),
             action_bar_bounds: Rc::new(RefCell::new(HashMap::new())),
             settings_scroll: ScrollHandle::new(),
             note_search_query: String::new(),
@@ -2161,6 +2167,43 @@ impl AppView {
         self.flush_autosave(cx);
         self.selected_note_id = Some(id);
         self.load_selected_note_into_inputs(window, cx);
+        cx.notify();
+    }
+
+    #[cfg(feature = "gpui-component-ui")]
+    fn move_note_card_focus(
+        &mut self,
+        current_id: i64,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = self.note_search_query.clone();
+        let ids: Vec<i64> = self
+            .notes
+            .iter()
+            .filter(|note| note_matches_query(note, &query))
+            .map(|note| note.id)
+            .collect();
+        let Some(pos) = ids.iter().position(|id| *id == current_id) else {
+            return;
+        };
+        let target_pos = match key {
+            "down" | "right" => (pos + 1).min(ids.len() - 1),
+            "up" | "left" => pos.saturating_sub(1),
+            "home" => 0,
+            "end" => ids.len() - 1,
+            _ => return,
+        };
+        if target_pos == pos {
+            return;
+        }
+        let target_id = ids[target_pos];
+        let Some(target_focus) = self.note_card_focus.get(&target_id).cloned() else {
+            return;
+        };
+        self.select_note(target_id, window, cx);
+        target_focus.focus(window, cx);
         cx.notify();
     }
 
@@ -3879,7 +3922,6 @@ impl AppView {
             .bg(v3::surface_2())
             .border_1()
             .border_color(v3::line());
-        let focused = self.root_focus.is_focused(window);
         for (tab, icon, label_key, count) in items {
             let active = if self.tab == Tab::Settings {
                 false
@@ -3887,9 +3929,15 @@ impl AppView {
                 self.tab == tab
             };
             let label = self.i18n.t(label_key);
-            let tab_focus = self.root_focus.clone();
+            let tab_focus = match tab {
+                Tab::Notes => self.notes_tab_focus.clone(),
+                _ => self.todos_tab_focus.clone(),
+            };
+            let tab_handle = tab_focus.clone();
+            let focus_ring = tab_focus.is_focused(window) && window.last_input_was_keyboard();
             let mut tab_el = div()
                 .id(SharedString::from(format!("tab-{}", tab.as_str())))
+                .track_focus(&tab_focus)
                 .flex_1()
                 .h(px(28.0))
                 .flex()
@@ -3904,10 +3952,10 @@ impl AppView {
                 .line_height(px(17.25))
                 .font_weight(FontWeight(650.0))
                 .text_color(if active { v3::ink() } else { v3::ink_2() })
-                .when(active, |el| el.bg(v3::surface()).shadow(v3::shadow_raised()))
-                .when(!active, |el| el.hover(|s| s.bg(v3::surface_3())))
+                .when(active || focus_ring, |el| el.bg(v3::surface()))
+                .when(!active && !focus_ring, |el| el.hover(|s| s.bg(v3::surface_3())))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    tab_focus.focus(window, cx);
+                    tab_handle.focus(window, cx);
                     this.set_tab(tab, cx);
                 }))
                 .child(
@@ -3941,8 +3989,16 @@ impl AppView {
                         })
                         .child(count.to_string()),
                 );
-            if focused && self.tab == tab {
-                tab_el = tab_el.shadow(v3::shadow_raised());
+            if active || focus_ring {
+                let mut shadows = if active {
+                    v3::shadow_raised()
+                } else {
+                    Vec::new()
+                };
+                if focus_ring {
+                    shadows.extend(v3::ring_shadow(v3::accent(), 2.0));
+                }
+                tab_el = tab_el.shadow(shadows);
             }
             track = track.child(tab_el);
         }
@@ -3968,6 +4024,13 @@ impl AppView {
         } else {
             excerpt_size * 1.62
         };
+        let note_ids: Vec<i64> = self.notes.iter().map(|note| note.id).collect();
+        for note_id in note_ids {
+            if !self.note_card_focus.contains_key(&note_id) {
+                let handle = cx.focus_handle().tab_stop(true);
+                self.note_card_focus.insert(note_id, handle);
+            }
+        }
 
         let mut search = div()
             .flex()
@@ -4222,9 +4285,17 @@ impl AppView {
                     window,
                 );
                 let tag_label = self.i18n.t(tag.label_key());
+                let card_focus = self
+                    .note_card_focus
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+                let focus_ring =
+                    card_focus.is_focused(window) && window.last_input_was_keyboard();
 
                 let mut card = div()
                     .id(SharedString::from(format!("note-card-{id}")))
+                    .track_focus(&card_focus)
                     .relative()
                     .flex()
                     .flex_col()
@@ -4239,7 +4310,16 @@ impl AppView {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_note_editor(id, window, cx);
-                    }));
+                    }))
+                    .on_key_down(cx.listener(
+                        move |this, event: &KeyDownEvent, window, cx| {
+                            let key = event.keystroke.key.as_str();
+                            if matches!(key, "down" | "right" | "up" | "left" | "home" | "end") {
+                                cx.stop_propagation();
+                                this.move_note_card_focus(id, key, window, cx);
+                            }
+                        },
+                    ));
                 if sage {
                     card = card
                         .bg(if v3::is_dark() {
@@ -4408,6 +4488,11 @@ impl AppView {
                     );
                 }
                 card = card.child(foot);
+                if focus_ring {
+                    let mut shadows = v3::shadow_card();
+                    shadows.extend(v3::ring_shadow(v3::accent(), 2.0));
+                    card = card.border_color(v3::accent()).shadow(shadows);
+                }
                 list = list.child(card);
             }
             page = page.child(list);

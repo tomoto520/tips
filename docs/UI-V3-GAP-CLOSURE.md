@@ -191,3 +191,19 @@
    - 结构存在性：缩略图已加载、托盘虚线/缩略图/footnote 同屏、摘要 2 行省略号、主题卡 2 点+pill、字体预览 600 等逐项布尔检查；
    - `cargo test -p tips-core`、`cargo test -p tips-app` 全绿。
 5. **流程门禁**：修改 `crates/app` 的 PR 自动跑上述脚本；任一硬门禁失败即阻断合并；门禁通过仅代表“可提交设计复核”，**最终视觉验收必须由设计侧独立签核**（实现方不得以自测/门禁通过代替视觉验收）；golden 图片仅设计复核人确认后更新。Windows 真机项（拖拽/DPI/缩放/吸附）单独维护真机清单，缺条件一律标“待真机复验”，不得标通过。
+
+## 10. CheckPoint：v0.1.2 验收交互修复（2026-12-20）
+
+### 10.1 待办标题点击口径（v3 原型证据）
+
+- v3 原型 `tips-prototype.html` 的 `todoItemHTML`（L3905–3915）只给 `.todo-check` 按钮绑定 `data-act="toggle-todo"`；`.todo-text` / `.todo-main` 无点击处理，`.todo-item` 上也没有 `data-act`。
+- 原型点击分发（L5226–5237）仅处理 `[data-act]` 上的 `toggle-todo`；待办右侧动作栏另有 `toggle-todo`（L6153–6155）作为键盘/菜单入口。
+- 结论：**“标题区域点击切换完成”不是 v3 目标行为**；标题保持只读，仅勾选框与待办动作菜单切换完成。
+- 验收脚本更新：`s2 todo title click stays non-interactive in v3` 断言点击标题后 `completed=0`；`s2 todo checkbox click toggles completion` 断言点击勾选框后 `completed=1`（原完成切换断言保留，未弱化）。
+
+### 10.2 键盘焦点与激活
+
+- Tab：`render_tabs` 的 Notes/Todos tab 使用独立 `FocusHandle`（`tab_stop(true)`）并 `.track_focus` 加入 Tab 顺序；Enter/Space 经 GPUI 焦点元素激活路径触发 `on_click`，同时恢复焦点到对应 tab；键盘聚焦时叠加 `v3::ring_shadow(v3::accent(), 2.0)` 焦点环。
+- 笔记卡片：按 note id 维护 `FocusHandle` 并 `.track_focus`；Tab 可聚焦，Up/Left、Down/Right、Home/End 通过 `move_note_card_focus` 在当前搜索过滤后的卡片间移动焦点并同步选中笔记；Enter/Space 打开对应笔记编辑器；键盘聚焦时卡片边框与 2px 赤陶焦点环可见。
+- 编辑器打开后焦点落在正文，Tab 循环回到标题输入；s5 通过键盘写入标题验证选中的是第二张 `Welcome to Tips` 卡片。
+- 验收结果（Linux Xvfb `:99` + xfwm4）：`s5 keyboard activates Todos tab`、`s5 keyboard Space activates Notes tab`、`s5 keyboard selects second note card` 全部 PASS；审计总结果 `95 PASS / 0 FAIL`。Windows 真机键盘/焦点环仍未验证。

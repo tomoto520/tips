@@ -156,7 +156,7 @@ DISPLAY=:99 scripts/verify-ui-audit-linux.sh   # UI 交互审计：v3 布局、�
 ```
 
 三套脚本均已按当前 schema v4 与 v3 布局（笔记/待办 tab + 顶栏设置入口、子页与动作栏菜单/开关/滑杆）校准；
-[docs/RELEASE-v0.1.2-CHECKLIST.md](docs/RELEASE-v0.1.2-CHECKLIST.md) 记录当前 Linux 实测结果与仍未通过的交互项。
+[docs/RELEASE-v0.1.2-CHECKLIST.md](docs/RELEASE-v0.1.2-CHECKLIST.md) 记录当前 Linux 实测结果与发布前检查项。
 
 ## 文档
 

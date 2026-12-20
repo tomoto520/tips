@@ -15,7 +15,7 @@
   - [ ] `git status` 干净，当前在 `main`，`git rev-parse HEAD` 与 PR merge commit 一致。
   - [ ] `git fetch origin --tags` 后确认 `v0.1.2` 不存在（避免覆盖旧 tag）。
   - [ ] `cargo test --workspace` 通过（本轮：69 passed，0 failed）。
-  - [ ] 三套 Linux 验收脚本结果已复核（见第 5 节；s2/s5 的 3 个已知 FAIL 必须在 Release Notes 或已知问题中写明，不得静默忽略）。
+  - [ ] 三套 Linux 验收脚本结果已复核（见第 5 节；当前应全 PASS，任何失败都必须如实记录，不得静默忽略）。
 
 ## 2. 三平台产物
 
@@ -72,10 +72,11 @@
 - [ ] 数据目录 `%APPDATA%\tips`（含 `tips.db`、`backups/`、`images/`）权限/路径含空格/中文用户名正常。
 - [ ] 升级路径：保留旧版数据目录启动 v0.1.2，确认 schema 迁移到 v4 且旧笔记/待办/设置/图片不丢失。
 
-### 3.4 残余已知项（Linux 已发现，Windows 需重点确认）
+### 3.4 历史已知项（Linux 已修复，Windows 仍需真机确认）
 
-- [ ] v3 待办行标题点击是否应切换完成（当前仅勾选框可切换；Linux 审计 `s2 todo title click toggles completion` FAIL）。
-- [ ] v3 键盘 Tab 是否能聚焦并操作 tab/笔记卡片（当前 Tab 仅进入搜索框；Linux 审计 s5 两个键盘项 FAIL）。
+- [x] v3 待办行标题点击是否应切换完成：对照 v3 原型确认 `.todo-text` 非交互、仅 `.todo-check` 按钮与待办动作菜单切换完成；Linux 审计 `s2 todo title click stays non-interactive in v3` 与 `s2 todo checkbox click toggles completion` 均通过。
+- [x] v3 键盘 Tab 聚焦并操作 tab/笔记卡片：已补 Tab 焦点顺序、Enter/Space 激活、笔记卡片方向键/Enter 选择与可见焦点环；Linux 审计 s5 三项均通过。
+- [ ] Windows 真机复核 Tab 顺序、Enter/Space/方向键与焦点环在 Windows 输入栈下的表现（未验证）。
 - [ ] 真实 Windows 合成器下透明/圆角/阴影/磨砂表现与 Linux llvmpipe 的差异。
 
 ## 4. 代码签名与 SmartScreen 提示
@@ -101,15 +102,15 @@
 | --- | --- | --- | --- |
 | `scripts/verify-linux.sh` | 16 PASS / 4 FAIL（缺 tray watcher 导致托盘 2 项失败、schema v3 断言、动态语言旧坐标） | **21 PASS / 0 FAIL / 0 缺条件** | 无 |
 | `scripts/verify-mvp-linux.sh` | 24 PASS / 17 FAIL（旧 v2 坐标/选择器、hotkey 旧流程、schema v3、settings 旧开关/字号/透明度） | **41 PASS / 0 FAIL / 0 缺条件** | 无 |
-| `scripts/verify-ui-audit-linux.sh` | 32 PASS / 61 FAIL（旧 v2 布局/菜单/对话框坐标与 schema v3） | **90 PASS / 3 FAIL / 0 缺条件** | 3 项（见下） |
+| `scripts/verify-ui-audit-linux.sh` | 32 PASS / 61 FAIL（旧 v2 布局/菜单/对话框坐标与 schema v3） | **95 PASS / 0 FAIL / 0 缺条件** | 无 |
 
 `cargo test --workspace`：**69 passed / 0 failed**（`tips-app` 38 + `tips-core` 31）。
 
-仍失败的 3 项（保留断言、未弱化，均为 v3 交互行为与旧断言不一致）：
+v3 交互口径与验证说明（未弱化断言）：
 
-1. `s2 todo title click toggles completion` — 期望 `1`，实际 `0`：v3 待办行只有行首勾选框绑定切换完成，标题区域不再触发切换。
-2. `s5 keyboard activates Todos tab` — 期望 `todos`，实际 `notes`：v3 的 tab/笔记卡片未提供 Tab 焦点与键盘激活。
-3. `s5 keyboard selects second note card` — 期望 `1`，实际 `0`：同上，Tab 仅能聚焦搜索输入框，无法选择卡片。
+1. `s2 todo title click`：v3 原型 `tips-prototype.html` 中只有 `.todo-check` 按钮带 `data-act="toggle-todo"`，`.todo-text` 无点击处理；因此标题区域保持非交互，脚本改为断言“标题点击不切换”（`0`）并由勾选框断言完成切换（`1`），原完成切换断言保留。
+2. `s5 keyboard activates Todos tab`：Tab 焦点顺序补齐后按 Tab ×2 聚焦 Todos tab，Return 激活为 `todos`；再 Shift+Tab + Space 激活 Notes tab 为 `notes`，两次均断言通过；焦点环截图见审计输出 `11-keyboard-focus-todos-tab.png`。
+3. `s5 keyboard selects second note card`：Tab 聚焦笔记卡片、Down 移动焦点/选中到第二张卡片、Return 打开编辑器、Tab 回到标题输入并写入 `KEYB`，断言第二张 `Welcome to Tips` 标题包含 `KEYB` 通过；焦点环截图见 `13-keyboard-focus-note-card.png`。
 
 说明：v3 替换了旧交互控件（如设置中的调试终端由复选标签改为 `switch-debug` 开关、正文字号由 XL 按钮改为 13–18 px 滑杆），脚本只更新了选择器/坐标/流程文案；断言条件未放宽。所有 Linux 结果均不构成 Windows 真机验证结论。
 
