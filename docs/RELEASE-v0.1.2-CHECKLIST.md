@@ -1,14 +1,14 @@
 # Tips v0.1.2 发布准备清单
 
-> 状态：**仅准备清单，尚未打 tag、尚未创建 GitHub Release、尚未上传产物**。
+> 状态：**正式发布 `v0.1.2`（发布提交 + tag，由 `.github/workflows/release.yml` 构建三平台产物并上传 GitHub Release；实际资产校验见第 7 节）**。
 > Windows 真机验证：**未执行**（没有 Windows 真机条件，不得宣称已验证）。
-> 本清单基于 `main` 提交 `6de16ba51140cbb13142d6b1bb09f672707bbbe18839bd5b6e078924637feeb0`，验收脚本与文档更新随对应 PR 合入。
+> 基于 `main` 提交 `96e267daa948a3b80a572ae8b83ce4a6c005c2cc0ea8d14399667633778f3a7f`，发布提交直接 fast-forward 推送到 `main`，未创建/合入 PR，未 force push。
 
 ## 1. 版本与 tag
 
 - 目标版本：`0.1.2`（GitHub Release 标题 `Tips v0.1.2`）。
 - 目标 tag：`v0.1.2`，必须指向合入后的 `main` 提交（建议打 annotated tag）。
-- **前置动作（本次未执行）**：当前根 `Cargo.toml` 的 workspace 版本仍是 `0.1.0`，`scripts/package-linux.sh`、`scripts/package-macos.sh` 与 `.deb` 名称都从根 `Cargo.toml` 读取版本。正式打 tag 前需先单独提交把根 `Cargo.toml`（以及 `Cargo.lock` 中 workspace 包版本）更新为 `0.1.2`，确认 `tips-app --help`/报告/`.deb` 版本一致，再打 tag。
+- **版本 bump（发布提交已完成）**：根 `Cargo.toml`、workspace 包（`tips-app`/`tips-core` 继承）、`Cargo.lock`、README 与发布文档统一为 `0.1.2`；`scripts/package-linux.sh`、`scripts/package-macos.sh` 与 `.deb` 名称均从根 `Cargo.toml` 读取版本。打 tag 前确认 `tips-app --help`/报告/`.deb` 版本一致。
 - tag 只能从干净工作树、`main` 最新提交创建；禁止用本地未提交改动或分支 tip 直接发布。
 - 发布触发方式：`.github/workflows/release.yml`（push tag `v*` 或手动 `workflow_dispatch` 指定 `version=v0.1.2`），不要绕过该 workflow 手工上传产物。
 - 发布前仓库状态检查：
@@ -28,7 +28,7 @@
 发布产物核对项：
 
 - [ ] `dist/` 中四个文件都存在且非空：Linux tar.gz、`.deb`、Windows zip、macOS tar.gz。
-- [ ] `.deb` 文件名中的版本是 `0.1.2`（若仍是 `0.1.0`，说明忘 bump 版本，停止发布）。
+- [ ] `.deb` 文件名中的版本是 `0.1.2`（若版本不是 `0.1.2`，停止发布）。
 - [ ] Windows zip 内含 `UNVERIFIED-WINDOWS.txt`，明确写出未在真机验证与 SmartScreen 提示。
 - [ ] macOS `Info.plist` 的 `CFBundleShortVersionString`/`CFBundleVersion` 为 `0.1.2`。
 - [ ] Linux 二进制可执行 `./tips-app --help`；tarball 解压目录结构正确。
@@ -121,12 +121,12 @@ v3 交互口径与验证说明（未弱化断言）：
 ### 6.1 代码回滚
 
 1. 在 `main` 上新建回滚分支，使用 `git revert -m 1 <merge-commit-sha>` 生成还原提交，走 PR + merge commit 合入（或在紧急且允许时 `git revert` 后直接合入；保持线性/merge 记录，不改写历史）。
-2. 或从上一个稳定 tag（确认仓库当前已发布的最新稳定版本，例如 `v0.1.0`；若已有更新补丁版本以实际 tag 为准）创建热修分支，只 cherry-pick 修复提交。
+2. 或从上一个稳定 tag（当前仓库已发布的最新稳定版本为 `v0.1.1`）创建热修分支，只 cherry-pick 修复提交。
 3. 回滚提交合入后重新跑 `cargo test --workspace` 与三套 Linux 验收脚本；Windows 恢复验证另需真机确认（未验证前不得宣称恢复）。
 
 ### 6.2 发布产物与 tag 回滚
 
-- 尚未发布：直接删除本地 tag（`git tag -d v0.1.2`），不 push；确认无远端 tag 与 GitHub Release。
+- 发布前：直接删除本地 tag（`git tag -d v0.1.2`），不 push；确认无远端 tag 与 GitHub Release。
 - 已发布（需明确授权后操作）：
   1. 在 GitHub Release 将 `v0.1.2` 标记为 pre-release 或撤回/删除该 Release 与产物；
   2. 删除远端 tag `v0.1.2` 并推送删除（仅删除 tag，不 force push 分支）；本地 `git tag -d v0.1.2`；

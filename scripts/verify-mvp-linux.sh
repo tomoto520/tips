@@ -1114,7 +1114,7 @@ for _ in $(seq 1 60); do
   fi
 done
 if [[ "$HIDPI_READY" == "1" ]]; then
-  sleep 2.2
+  sleep 3.5
   HMAIN="$(jget "$HIDPI_REPORT" window.raw_handle | sed 's/^x11://')"
   read -r HW HH <<< "$(xwin_wh "$HMAIN")"
   BOUNDS_OK="$(python3 - "$HIDPI_REPORT" <<'PY'

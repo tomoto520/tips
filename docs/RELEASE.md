@@ -1,7 +1,7 @@
 # Tips 发布说明（Release）
 
-- 版本：`0.1.0`（MVP）
-- 分支：`feat/mvp`（本地提交，未 push）
+- 版本：`0.1.2`
+- 分支：`main`（发布提交 + tag `v0.1.2`）
 - 许可证：Apache-2.0
 - 发布工作流：`.github/workflows/release.yml`（推送 `v*` tag 触发）
 - 本地打包脚本：`scripts/package-linux.sh`、`scripts/package-macos.sh`
@@ -10,52 +10,28 @@
 > Gatekeeper 拦截；当前 Windows 产物未在真实 Windows 机器验证，macOS `.app` 由 CI 在
 > `macos-latest` 构建但同样未做真机完整验证。详见下方“未验证项”。
 
-## 1. 本地已生成的产物（Linux 沙箱）
+## 1. 发布产物（v0.1.2）
 
-| 文件 | 大小 | 状态 |
-|------|------|------|
-| `dist/tips-linux-x86_64.tar.gz` | 22M | 已构建并解包 smoke 通过 |
-| `dist/tips-app_0.1.0_amd64.deb` | 13M | 已用 `cargo-deb 3.8.0` 构建；`dpkg-deb -x` 解包后二进制 `--help` 通过 |
-| `dist/tips-windows-x86_64.zip` | — | **本沙箱未生成**（交叉 release 在 gpui D3D11 shader 编译步骤失败，原始报错见 §2；CI `windows-latest` 原生构建生成） |
+三平台产物由 `.github/workflows/release.yml` 在 tag `v0.1.2` 上构建，由 `release` job 上传到 GitHub Release。
+实际资产名、SHA-256、大小与 Release URL 见 `docs/RELEASE-v0.1.2-CHECKLIST.md` 第 7 节与 GitHub Release 页面。
 
-SHA-256（Linux 本地产物）：
+### 1.1 Linux 产物
 
-```text
-953df0cb09ee899ae1cfebb53a1ca758006fd55513479a3f50201fe93dd08c9a  dist/tips-linux-x86_64.tar.gz
-de48455dfed3192ef379a1a528b665921d984b3b1595e5bac4041b5496afafe7  dist/tips-app_0.1.0_amd64.deb
-```
-
-### 1.1 Linux tar.gz 内容与 smoke
-
-`dist/tips-linux-x86_64.tar.gz` 解压得到 `tips-linux-x86_64/`：
-
-```text
-tips-linux-x86_64/
-  tips-app        # 可执行文件（release）
-  README.md
-  tips.desktop    # Exec=tips-app, Icon=tips, StartupWMClass=tips
-  tips.png        # 256x256 图标
-  tips.svg        # 矢量图标
-```
-
-本地验证：
-
-- `tar -xzf dist/tips-linux-x86_64.tar.gz` 后执行 `./tips-linux-x86_64/tips-app --help` → 退出码 0，列出全部 CLI 参数；
-- 在 Xvnc `:99` 下最小 GUI smoke（`--no-tray --no-hotkey --no-single-instance`）：
-  报告 `ui_backend = gpui-component 1.0.0 ...`、`window.raw_handle` 非空、`borderless_applied=true`、
-  `always_on_top_applied=true`、`db.schema_version=3`、`errors=[]`，SQLite 文件创建成功；
-- 证据：`docs/evidence/release/linux-smoke.txt`。
-
-### 1.2 Debian 包（.deb）
-
-使用 `cargo-deb 3.8.0` 从 `crates/app/Cargo.toml` 的 `[package.metadata.deb]` 生成：
-
-- 包内容：`usr/bin/tips-app`（已 strip，约 48M）、`usr/share/applications/tips.desktop`、
-  `usr/share/icons/hicolor/{256x256,scalable}/apps/tips.{png,svg}`、`usr/share/doc/tips/README.md`、
+- `dist/tips-linux-x86_64.tar.gz`：解压得到 `tips-linux-x86_64/`，包含 `tips-app`（release）、`README.md`、
+  `tips.desktop`（`Exec=tips-app`、`Icon=tips`、`StartupWMClass=tips`）、`tips.png`（256x256）与 `tips.svg`；
+- `dist/tips-app_0.1.2_amd64.deb`：由 `scripts/package-linux.sh` 使用 `cargo-deb 3.8.0` 生成，包内容为
+  `usr/bin/tips-app`、`usr/share/applications/tips.desktop`、
+  `usr/share/icons/hicolor/{256x256,scalable}/apps/tips.{png,svg}`、`usr/share/doc/tips/README.md` 与
   `usr/share/doc/tips-app/copyright`；
-- 依赖（自动生成）：`libc6 (>= 2.39), libxcb1, libxkbcommon-x11-0, libxkbcommon0`；
-- 本地验证：`dpkg-deb -x dist/tips-app_0.1.0_amd64.deb /tmp/deb` 后 `/tmp/deb/usr/bin/tips-app --help` 通过；
-  未在目标发行版执行 `dpkg -i` 安装测试（当前沙箱与生成环境同为 Debian trixie，仍未实际安装写系统目录）。
+- 工作流会在 CI 解包 tar.gz 并执行 `tips-linux-x86_64/tips-app --help` smoke；Linux 验收脚本在 Xvfb `:99` +
+  xfwm4 实测（见合入前的 21/0、41/0、95/0 结果）。
+
+### 1.2 三平台产物内容
+
+- Windows `tips-windows-x86_64.zip`：`tips-app.exe`、非系统 DLL（如有）、`README.md`、`tips.ico`、`tips.png`、
+  `UNVERIFIED-WINDOWS.txt`（明确未在 Windows 真机验证与 SmartScreen 提示）；
+- macOS `tips-macos-<arch>.tar.gz`：`Tips.app`（`Contents/MacOS/tips-app`、`Info.plist`、`Resources/tips.icns`、
+  `Resources/README.md`），未签名、未公证。
 
 ## 2. Windows 交叉 release 说明（本沙箱失败，保留原始报错）
 
@@ -98,7 +74,7 @@ gpui_renderer_d3d11's OUT_DIR in a Windows build.
 | 平台 | 产物 | 内容 | 运行方式 |
 |------|------|------|----------|
 | Linux x86_64 | `tips-linux-x86_64.tar.gz` | `tips-app`、`README.md`、`tips.desktop`、`tips.png`、`tips.svg` | `tar -xzf ... && ./tips-linux-x86_64/tips-app`（或 `./tips-linux-x86_64/tips-app --help`） |
-| Debian/Ubuntu | `tips-app_0.1.0_amd64.deb` | 上述资源按 FHS 安装到 `/usr/bin`、`/usr/share/{applications,icons,doc}` | `sudo apt install ./tips-app_0.1.0_amd64.deb` 或 `sudo dpkg -i ...`，然后执行 `tips-app` |
+| Debian/Ubuntu | `tips-app_0.1.2_amd64.deb` | 上述资源按 FHS 安装到 `/usr/bin`、`/usr/share/{applications,icons,doc}` | `sudo apt install ./tips-app_0.1.2_amd64.deb` 或 `sudo dpkg -i ...`，然后执行 `tips-app` |
 | Windows x86_64 | `tips-windows-x86_64.zip`（CI 生成） | `tips-app.exe`、非系统 DLL（如有）、`README.md`、`tips.ico`、`tips.png`、`UNVERIFIED-WINDOWS.txt` | 解压后双击/运行 `tips-app.exe` |
 | macOS | `tips-macos-<arch>.tar.gz`（CI 生成） | `Tips.app/Contents/{MacOS/tips-app, Info.plist, Resources/tips.icns, Resources/README.md}` | 解压后 `open Tips.app`；首次打开按下方未签名说明处理 |
 
@@ -111,7 +87,7 @@ tar -xzf tips-linux-x86_64.tar.gz
 ./tips-linux-x86_64/tips-app --help
 ./tips-linux-x86_64/tips-app
 # 或安装 deb：
-sudo apt install ./tips-app_0.1.0_amd64.deb
+sudo apt install ./tips-app_0.1.2_amd64.deb
 tips-app
 ```
 
@@ -149,7 +125,7 @@ open Tips.app
 
 文件：`.github/workflows/release.yml`
 
-- 触发：推送 tag `v*`（例如 `v0.1.0`）；
+- 触发：推送 tag `v*`（例如 `v0.1.2`）；
 - 权限：`contents: write`（供 `softprops/action-gh-release` 创建/更新 Release）；
 - Job：
   1. `linux`（`ubuntu-latest`）：安装 GTK/X11/Wayland 构建依赖与 `cargo-deb`，运行
@@ -188,8 +164,8 @@ git push -u origin main
 git push origin feat/mvp
 
 # 3) 在发布提交上打 tag 并推送，触发 .github/workflows/release.yml
-git tag -a v0.1.0 -m "Tips v0.1.0" main
-git push origin v0.1.0
+git tag -a v0.1.2 -m "Tips v0.1.2" main
+git push origin v0.1.2
 ```
 
 ### 方式 B：从 bundle 在新机器推送
@@ -204,13 +180,13 @@ git remote add origin <REMOTE_URL>
 git push -u origin main
 git push origin feat/mvp
 
-git tag -a v0.1.0 -m "Tips v0.1.0" main
-git push origin v0.1.0
+git tag -a v0.1.2 -m "Tips v0.1.2" main
+git push origin v0.1.2
 ```
 
 注意：
 
-- 先推 `main`，再推 `v0.1.0` tag，Release job 才能从对应提交构建并创建 Release；
+- 先推 `main`，再推 `v0.1.2` tag，Release job 才能从对应提交构建并创建 Release；
 - 若远端 `main` 已有独立提交，请先同步/合并再推，不要对 `main` 使用 force-push；
 - 只推 tag 不推 main 也会触发工作流，但 Release 将基于 tag 指向的提交构建。
 
@@ -225,4 +201,4 @@ git push origin v0.1.0
   `dpkg -i` 安装验证；真实桌面（GNOME/KDE/Wayland）托盘宿主、`xdg-desktop-portal` 文件选择器、
   Wayland 全局热键、IME 输入法、混合 DPI/分数缩放仍未验证（详见 `docs/MVP-GAPS.md`）。
 - **签名/更新**：全部产物未签名、未公证、无自动更新；工作流不执行签名。
-- **打包版本**：`cargo-deb` 生成 `0.1.0-1`；tar/zip 文件名不含版本号，GitHub Release 按 tag 区分版本。
+- **打包版本**：`cargo-deb` 生成 `0.1.2-1`；tar/zip 文件名不含版本号，GitHub Release 按 tag 区分版本。

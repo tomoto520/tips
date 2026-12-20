@@ -2,7 +2,7 @@
 
 Tips 是一个基于 **Rust + GPUI 0.3.0 + gpui-component** 的轻量跨平台桌面笔记应用：无边框置顶小窗、笔记与 Markdown 预览、待办、图片插入、中英文切换、系统托盘、全局快捷键、SQLite 持久化、备份/恢复与自启动。
 
-- 版本：0.1.0（`Cargo.toml` 当前版本；下一次发布 v0.1.2 的准备清单见 [docs/RELEASE-v0.1.2-CHECKLIST.md](docs/RELEASE-v0.1.2-CHECKLIST.md)）
+- 版本：0.1.2（`Cargo.toml` 当前版本；发布准备与实测记录见 [docs/RELEASE-v0.1.2-CHECKLIST.md](docs/RELEASE-v0.1.2-CHECKLIST.md)）
 - 许可证：Apache-2.0
 - 支持平台：Linux (X11，Wayland 部分可用)、Windows、macOS
 
