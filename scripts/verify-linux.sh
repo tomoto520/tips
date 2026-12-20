@@ -407,12 +407,12 @@ import json, sys
 d = json.load(open(sys.argv[1]))["db"]
 ok = (
     d["error"] is None
-    and d["schema_version"] == 3
+    and d["schema_version"] == 4
     and d["journal_mode"].lower() == "wal"
     and d["foreign_keys"] is True
     and d["integrity_check"] == "ok"
     and d["fts5_compiled"] is True
-    and [m["version"] for m in d["newly_applied"]] == [1, 2, 3]
+    and [m["version"] for m in d["newly_applied"]] == [1, 2, 3, 4]
     and "Welcome to Tips" in d["fts5_hits"]
     and d["note_count"] >= 2
 )
@@ -420,7 +420,7 @@ print("true" if ok else "false")
 PY
 )"
 if [[ "$DB_OK" == "true" ]]; then
-  record "SQLite init + migration + WAL + FTS5" PASS "schema v3, newly applied [1,2,3], journal=wal, FTS5 hit 'Welcome to Tips'"
+  record "SQLite init + migration + WAL + FTS5" PASS "schema v4, newly applied [1,2,3,4], journal=wal, FTS5 hit 'Welcome to Tips'"
 else
   record "SQLite init + migration + WAL + FTS5" FAIL "see report.json db section: $(jget "$REPORT" db.error)"
 fi
@@ -471,11 +471,22 @@ if [[ "$TRAY_INIT" == "true" ]]; then
   xdotool key Escape >/dev/null 2>&1 || true # close quick capture opened by the global hotkey
   sleep 0.4
   read -r CX CY <<< "$(xwin_xy "$MAIN")"
-  xdotool mousemove "$((CX + 328))" "$((CY + 45))" click 1 >/dev/null 2>&1 || true
+  # v3 layout: language toggle lives in Settings (header gear), not in the header.
+  xdotool mousemove "$((CX + 303))" "$((CY + 43))" click 1 >/dev/null 2>&1 || true
+  sleep 0.9
+  if [[ "$SWITCH_LOCALE" == "en" ]]; then
+    xdotool mousemove "$((CX + 302))" "$((CY + 286))" click 1 >/dev/null 2>&1 || true
+  else
+    xdotool mousemove "$((CX + 270))" "$((CY + 286))" click 1 >/dev/null 2>&1 || true
+  fi
   sleep 0.9
   cp "$REPORT" "$OUT/report-after-locale-switch.json"
   STEP1_OK="$(tray_labels_ok "$REPORT" "$SWITCH_LOCALE" 1)"
-  xdotool mousemove "$((CX + 328))" "$((CY + 45))" click 1 >/dev/null 2>&1 || true
+  if [[ "$LOCALE" == "en" ]]; then
+    xdotool mousemove "$((CX + 302))" "$((CY + 286))" click 1 >/dev/null 2>&1 || true
+  else
+    xdotool mousemove "$((CX + 270))" "$((CY + 286))" click 1 >/dev/null 2>&1 || true
+  fi
   sleep 0.9
   cp "$REPORT" "$OUT/report-after-locale-restore.json"
   STEP2_OK="$(tray_labels_ok "$REPORT" "$LOCALE" 2)"
@@ -526,7 +537,7 @@ db = d["db"]
 i18n = d["i18n"]
 ok = (
     db["newly_applied"] == []
-    and db["schema_version"] == 3
+    and db["schema_version"] == 4
     and db["note_count"] >= 2
     and i18n["locale"] == "en"
     and "Tech Spike" in i18n["title"]
@@ -536,7 +547,7 @@ print("true" if ok else "false")
 PY
 )"
   if [[ "$EN_OK" == "true" ]]; then
-    record "SQLite reopen (idempotent migrations)" PASS "newly_applied=[] on second open, schema v3 preserved"
+    record "SQLite reopen (idempotent migrations)" PASS "newly_applied=[] on second open, schema v4 preserved"
     record "i18n runtime locale (en)" PASS "locale=en title=$(jget "$REPORT_EN" i18n.title)"
   else
     record "SQLite reopen + i18n en" FAIL "see $REPORT_EN"
