@@ -23,8 +23,9 @@ pub enum LockError {
 
 impl InstanceLock {
     pub fn acquire_in(data_dir: &Path) -> Result<Self, LockError> {
-        std::fs::create_dir_all(data_dir)
-            .map_err(|err| LockError::Io(format!("create data dir {}: {err}", data_dir.display())))?;
+        std::fs::create_dir_all(data_dir).map_err(|err| {
+            LockError::Io(format!("create data dir {}: {err}", data_dir.display()))
+        })?;
         let path = data_dir.join(LOCK_FILE_NAME);
         let file = OpenOptions::new()
             .read(true)
@@ -36,10 +37,9 @@ impl InstanceLock {
         match file.try_lock() {
             Ok(()) => Ok(Self { _file: file, path }),
             Err(TryLockError::WouldBlock) => Err(LockError::AlreadyRunning),
-            Err(TryLockError::Error(err)) => Err(LockError::Io(format!(
-                "lock {}: {err}",
-                path.display()
-            ))),
+            Err(TryLockError::Error(err)) => {
+                Err(LockError::Io(format!("lock {}: {err}", path.display())))
+            }
         }
     }
 
@@ -57,10 +57,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "tips-lock-{tag}-{}-{n}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tips-lock-{tag}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

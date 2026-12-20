@@ -41,14 +41,8 @@ fn set_borderless(conn: &RustConnection, xid: u32) -> Result<()> {
     let motif_hints = intern(conn, "_MOTIF_WM_HINTS")?;
     // flags = MWM_HINTS_DECORATIONS (1 << 1), functions = 0, decorations = 0.
     let hints: [u32; 5] = [1 << 1, 0, 0, 0, 0];
-    conn.change_property32(
-        PropMode::REPLACE,
-        xid,
-        motif_hints,
-        motif_hints,
-        &hints,
-    )?
-    .check()?;
+    conn.change_property32(PropMode::REPLACE, xid, motif_hints, motif_hints, &hints)?
+        .check()?;
     Ok(())
 }
 

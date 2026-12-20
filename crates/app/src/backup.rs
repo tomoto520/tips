@@ -86,7 +86,11 @@ pub struct ScheduledBackupOutcome {
     pub error: Option<String>,
 }
 
-fn copy_images(images_dir: &Path, dest_images: &Path, names: &[String]) -> Result<Vec<String>, String> {
+fn copy_images(
+    images_dir: &Path,
+    dest_images: &Path,
+    names: &[String],
+) -> Result<Vec<String>, String> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
@@ -108,18 +112,18 @@ fn copy_images(images_dir: &Path, dest_images: &Path, names: &[String]) -> Resul
 
 /// Create a consistent SQLite backup via `VACUUM INTO` plus copy all files
 /// from `<data_dir>/images/` and write a `backup.json` manifest.
-pub fn backup_data(
-    db: &Database,
-    data_dir: &Path,
-    dest: &Path,
-) -> Result<BackupSummary, String> {
+pub fn backup_data(db: &Database, data_dir: &Path, dest: &Path) -> Result<BackupSummary, String> {
     std::fs::create_dir_all(dest)
         .map_err(|err| format!("create backup dir {}: {err}", dest.display()))?;
     let db_dest = dest.join("tips.db");
     db.backup_to(&db_dest)
         .map_err(|err| format!("backup database: {err:#}"))?;
-    let notes = db.list_notes().map_err(|err| format!("list notes: {err:#}"))?;
-    let todos = db.list_todos().map_err(|err| format!("list todos: {err:#}"))?;
+    let notes = db
+        .list_notes()
+        .map_err(|err| format!("list notes: {err:#}"))?;
+    let todos = db
+        .list_todos()
+        .map_err(|err| format!("list todos: {err:#}"))?;
 
     let images_dir = data_dir.join("images");
     let mut names = Vec::new();
@@ -182,15 +186,13 @@ fn safe_file_stem(input: &str, fallback: &str) -> String {
 
 /// Export all notes as UTF-8 Markdown files under `<dest>/notes/`, copying
 /// only the images that are still referenced by the exported notes.
-pub fn export_notes(
-    db: &Database,
-    data_dir: &Path,
-    dest: &Path,
-) -> Result<ExportSummary, String> {
+pub fn export_notes(db: &Database, data_dir: &Path, dest: &Path) -> Result<ExportSummary, String> {
     let notes_dir = dest.join("notes");
     std::fs::create_dir_all(&notes_dir)
         .map_err(|err| format!("create export dir {}: {err}", notes_dir.display()))?;
-    let notes = db.list_notes().map_err(|err| format!("list notes: {err:#}"))?;
+    let notes = db
+        .list_notes()
+        .map_err(|err| format!("list notes: {err:#}"))?;
     for note in &notes {
         let title = if note.title.trim().is_empty() {
             "Untitled".to_string()
@@ -200,8 +202,7 @@ pub fn export_notes(
         let stem = safe_file_stem(&title, "note");
         let path = notes_dir.join(format!("{:04}_{stem}.md", note.id));
         let content = format!("# {title}\n\n{}\n", note.body.trim_end());
-        std::fs::write(&path, content)
-            .map_err(|err| format!("write {}: {err}", path.display()))?;
+        std::fs::write(&path, content).map_err(|err| format!("write {}: {err}", path.display()))?;
     }
     let referenced: Vec<String> = referenced_image_files(&notes).into_iter().collect();
     let images_copied = copy_images(&data_dir.join("images"), &dest.join("images"), &referenced)?;
@@ -469,8 +470,9 @@ fn prepare_restore(source: &Path) -> Result<PreparedRestore, String> {
         if manifest_path.is_file() {
             let text = std::fs::read_to_string(&manifest_path)
                 .map_err(|err| format!("read {}: {err}", manifest_path.display()))?;
-            let manifest: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|err| format!("invalid backup manifest {}: {err}", manifest_path.display()))?;
+            let manifest: serde_json::Value = serde_json::from_str(&text).map_err(|err| {
+                format!("invalid backup manifest {}: {err}", manifest_path.display())
+            })?;
             if let Some(version) = manifest.get("schema_version").and_then(|v| v.as_u64())
                 && version as u32 != validation.schema_version
             {
@@ -572,8 +574,7 @@ fn pre_restore_backup(db: &Database, data_dir: &Path) -> Result<PathBuf, String>
 
 fn raw_database_backup(db_path: &Path, data_dir: &Path) -> Result<PathBuf, String> {
     let dest = unique_backup_dir(data_dir, PRE_RESTORE_PREFIX);
-    std::fs::create_dir_all(&dest)
-        .map_err(|err| format!("create {}: {err}", dest.display()))?;
+    std::fs::create_dir_all(&dest).map_err(|err| format!("create {}: {err}", dest.display()))?;
     std::fs::copy(db_path, dest.join("tips.db"))
         .map_err(|err| format!("copy raw database {}: {err}", db_path.display()))?;
     for suffix in ["-wal", "-shm"] {
@@ -692,7 +693,8 @@ pub fn restore_data(source: &Path, data_dir: &Path) -> Result<RestoreSummary, St
             }
         }
     } else {
-        Database::open(&db_path).map_err(|err| format!("open database {}: {err:#}", db_path.display()))?
+        Database::open(&db_path)
+            .map_err(|err| format!("open database {}: {err:#}", db_path.display()))?
     };
     let pre_backup = if let Some(path) = raw_pre {
         path
@@ -759,10 +761,8 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "tips-backup-{tag}-{}-{n}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tips-backup-{tag}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -811,7 +811,8 @@ mod tests {
         backup_data(&db, &data_dir, &backup_dir).unwrap();
 
         // Mutate the current database and images after taking the backup.
-        db.update_note(1, "Changed locally", "modified body").unwrap();
+        db.update_note(1, "Changed locally", "modified body")
+            .unwrap();
         db.delete_todo(1).unwrap();
         std::fs::write(data_dir.join("images").join("local-only.png"), b"local").unwrap();
 
@@ -854,17 +855,16 @@ mod tests {
                 .unwrap();
         }
         db.update_note(1, "Keep me", "still here").unwrap();
-        let backups_before = std::fs::read_dir(data_dir.join("backups"))
-            .unwrap()
-            .count();
+        let backups_before = std::fs::read_dir(data_dir.join("backups")).unwrap().count();
         let err = restore_into_db(&mut db, &data_dir, &backup_dir).unwrap_err();
         assert!(err.contains("newer than supported"), "err={err}");
         let notes = db.list_notes().unwrap();
         assert!(notes.iter().any(|n| n.title == "Keep me"));
-        let backups_after = std::fs::read_dir(data_dir.join("backups"))
-            .unwrap()
-            .count();
-        assert_eq!(backups_before, backups_after, "invalid source must not create a backup");
+        let backups_after = std::fs::read_dir(data_dir.join("backups")).unwrap().count();
+        assert_eq!(
+            backups_before, backups_after,
+            "invalid source must not create a backup"
+        );
         let _ = std::fs::remove_dir_all(data_dir.parent().unwrap());
     }
 
@@ -926,7 +926,9 @@ mod tests {
         assert_eq!(first.last_daily.as_deref(), Some("2024-01-01"));
         assert!(!first.daily_skipped);
         assert_eq!(
-            db.get_setting(SETTING_BACKUP_LAST_DAILY).unwrap().as_deref(),
+            db.get_setting(SETTING_BACKUP_LAST_DAILY)
+                .unwrap()
+                .as_deref(),
             Some("2024-01-01")
         );
         let count_after_first = list_backup_dirs(&dir).len();
@@ -949,7 +951,10 @@ mod tests {
         assert_eq!(list_backup_dirs(&dir).len(), count_after_first + 2);
 
         // Parse CLI schedule values and day keys.
-        assert_eq!(BackupSchedule::parse("off"), Some(BackupSchedule::default()));
+        assert_eq!(
+            BackupSchedule::parse("off"),
+            Some(BackupSchedule::default())
+        );
         assert_eq!(
             BackupSchedule::parse("both"),
             Some(BackupSchedule {

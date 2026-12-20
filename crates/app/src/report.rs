@@ -223,7 +223,10 @@ impl Report {
             && !parent.as_os_str().is_empty()
             && let Err(err) = std::fs::create_dir_all(parent)
         {
-            log::error!("failed to create report directory {}: {err}", parent.display());
+            log::error!(
+                "failed to create report directory {}: {err}",
+                parent.display()
+            );
             return;
         }
         match serde_json::to_string_pretty(self) {

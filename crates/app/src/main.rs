@@ -3,8 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
-mod debug_terminal;
 mod backup;
+mod debug_terminal;
 mod hotkey;
 mod images;
 mod instance_ipc;
@@ -21,9 +21,9 @@ use std::str::FromStr;
 
 use anyhow::{Context as _, Result};
 use gpui::{
-    App, AppContext as _, Bounds, Context, Render, SharedString, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowKind, WindowOptions, div, point, prelude::*, px, rgb,
-    size,
+    App, AppContext as _, Bounds, Context, Render, SharedString, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions, div,
+    point, prelude::*, px, rgb, size,
 };
 use tips_core::db::Database;
 use tips_core::i18n::{I18n, Locale};
@@ -34,8 +34,7 @@ use crate::report::{DbReport, HotkeyReport, Report, TrayReport};
 use crate::view::AppView;
 
 #[cfg(feature = "gpui-component-ui")]
-const UI_BACKEND: &str =
-    "gpui-component 1.0.0 (Root + Theme + Textarea + Markdown TextView)";
+const UI_BACKEND: &str = "gpui-component 1.0.0 (Root + Theme + Textarea + Markdown TextView)";
 #[cfg(not(feature = "gpui-component-ui"))]
 const UI_BACKEND: &str = "gpui 0.3.0 fallback (plain GPUI elements)";
 
@@ -140,9 +139,7 @@ fn default_data_dir() -> PathBuf {
 fn parse_rect(input: &str, flag: &str) -> Result<Rect, String> {
     let parts: Vec<&str> = input.split(',').map(|s| s.trim()).collect();
     if parts.len() != 4 {
-        return Err(format!(
-            "{flag} expects `x,y,width,height`, got `{input}`"
-        ));
+        return Err(format!("{flag} expects `x,y,width,height`, got `{input}`"));
     }
     let nums: Vec<f64> = parts
         .iter()
@@ -209,11 +206,15 @@ fn parse_args() -> Result<Args, String> {
                 args.export_notes = Some(PathBuf::from(value));
             }
             "--restore" => {
-                let value = iter.next().ok_or("--restore requires a backup or export directory")?;
+                let value = iter
+                    .next()
+                    .ok_or("--restore requires a backup or export directory")?;
                 args.restore = Some(PathBuf::from(value));
             }
             "--backup-schedule" => {
-                let value = iter.next().ok_or("--backup-schedule requires off|startup|daily|both")?;
+                let value = iter
+                    .next()
+                    .ok_or("--backup-schedule requires off|startup|daily|both")?;
                 let schedule = backup::BackupSchedule::parse(&value).ok_or_else(|| {
                     format!(
                         "invalid --backup-schedule `{value}` (expected off, startup, daily or both)"
@@ -286,7 +287,9 @@ fn init_database(db_path: &std::path::Path) -> Result<(Database, DbReport)> {
         applied_migrations: db.applied_migrations().context("reading migrations")?,
         newly_applied,
         journal_mode: db.journal_mode().context("reading journal mode")?,
-        foreign_keys: db.foreign_keys_enabled().context("reading foreign_keys pragma")?,
+        foreign_keys: db
+            .foreign_keys_enabled()
+            .context("reading foreign_keys pragma")?,
         integrity_check: db.integrity_check().context("integrity_check")?,
         fts5_compiled: db.fts5_compiled().context("checking FTS5 compile option")?,
         fts5_query: query.to_string(),
@@ -303,12 +306,7 @@ struct PeerView {
 }
 
 impl PeerView {
-    fn new(
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        label: SharedString,
-        bounds: Rect,
-    ) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>, label: SharedString, bounds: Rect) -> Self {
         // WMs may center new windows (xfwm4 default placement); place the peer
         // window explicitly so its on-screen bounds match the configured rect.
         let task = cx.spawn_in(window, async move |this, cx| {
@@ -811,9 +809,7 @@ fn main() {
                     ),
                     Err(err) => log::error!("peer window chrome failed: {err:#}"),
                 }
-                cx.new(|cx| {
-                    PeerView::new(window, cx, "Peer window".into(), peer_bounds)
-                })
+                cx.new(|cx| PeerView::new(window, cx, "Peer window".into(), peer_bounds))
             })
             .detach_and_log_err(cx);
         }

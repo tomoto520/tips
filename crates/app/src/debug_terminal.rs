@@ -42,9 +42,8 @@ impl Log for CaptureLogger {
 
 /// Initialize `env_logger` wrapped with the in-memory debug terminal capture.
 pub fn init_logging(default_filter: &str) {
-    let mut builder = env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or(default_filter),
-    );
+    let mut builder =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_filter));
     let inner = builder.build();
     let max_level = inner.filter();
     let logger = CaptureLogger { inner };
@@ -54,7 +53,9 @@ pub fn init_logging(default_filter: &str) {
 }
 
 pub fn push_line(line: String) {
-    let mut lines = buffer().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut lines = buffer()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if lines.len() >= MAX_LINES {
         lines.pop_front();
     }
@@ -62,7 +63,9 @@ pub fn push_line(line: String) {
 }
 
 pub fn recent_lines(limit: usize) -> Vec<String> {
-    let lines = buffer().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let lines = buffer()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let skip = lines.len().saturating_sub(limit);
     lines.iter().skip(skip).cloned().collect()
 }
@@ -91,6 +94,9 @@ mod tests {
         assert_eq!(all.last().map(String::as_str), Some(expected_last.as_str()));
         let tail = recent_lines(3);
         assert_eq!(tail.len(), 3);
-        assert_eq!(tail.last().map(String::as_str), Some(expected_last.as_str()));
+        assert_eq!(
+            tail.last().map(String::as_str),
+            Some(expected_last.as_str())
+        );
     }
 }

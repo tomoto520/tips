@@ -5,9 +5,9 @@
 //! Menu items are kept alive on `TrayHandle` so labels and tooltip can be
 //! refreshed in place when the UI language changes.
 
+use tips_core::i18n::I18n;
 use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
-use tips_core::i18n::I18n;
 
 pub const MENU_SHOW_ID: &str = "tips.show";
 pub const MENU_QUICK_NOTE_ID: &str = "tips.quick_note";
@@ -138,8 +138,7 @@ fn build_icon() -> Result<Icon, String> {
             // Rounded blue square with a white "T"-like center dot.
             let dx = x as f32 - 15.5;
             let dy = y as f32 - 15.5;
-            let rounded = dx.abs().max(dy.abs()) <= 13.0
-                && (dx.abs() + dy.abs() <= 26.0);
+            let rounded = dx.abs().max(dy.abs()) <= 13.0 && (dx.abs() + dy.abs() <= 26.0);
             if !rounded {
                 rgba.extend_from_slice(&[0, 0, 0, 0]);
             } else if dx.abs() <= 1.5 && dy >= -7.0 && dy <= 7.0

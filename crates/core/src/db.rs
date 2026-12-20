@@ -86,11 +86,10 @@ pub fn validate_database_file(path: &Path) -> Result<SchemaValidation> {
     if has_migrations == 0 {
         bail!("missing schema_migrations table in {}", path.display());
     }
-    let version: Option<u32> = conn.query_row(
-        "SELECT MAX(version) FROM schema_migrations",
-        [],
-        |row| row.get(0),
-    )?;
+    let version: Option<u32> =
+        conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })?;
     let schema_version = version.unwrap_or(0);
     if schema_version == 0 {
         bail!("invalid schema version 0 in {}", path.display());
@@ -274,11 +273,11 @@ impl Database {
 
     pub fn schema_version(&self) -> Result<u32> {
         self.ensure_migrations_table()?;
-        let version: Option<u32> = self
-            .conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
-                row.get(0)
-            })?;
+        let version: Option<u32> =
+            self.conn
+                .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                    row.get(0)
+                })?;
         Ok(version.unwrap_or(0))
     }
 
@@ -308,10 +307,7 @@ impl Database {
         self.ensure_migrations_table()?;
         let applied = self.applied_migrations()?;
         let mut newly_applied = Vec::new();
-        for migration in MIGRATIONS
-            .iter()
-            .filter(|m| m.version <= target_version)
-        {
+        for migration in MIGRATIONS.iter().filter(|m| m.version <= target_version) {
             if applied.iter().any(|m| m.version == migration.version) {
                 continue;
             }
@@ -326,13 +322,12 @@ impl Database {
 
     fn apply_one(&mut self, migration: &Migration) -> Result<()> {
         let tx = self.conn.transaction()?;
-        tx.execute_batch(migration.up)
-            .with_context(|| {
-                format!(
-                    "applying migration {} ({}) failed",
-                    migration.version, migration.name
-                )
-            })?;
+        tx.execute_batch(migration.up).with_context(|| {
+            format!(
+                "applying migration {} ({}) failed",
+                migration.version, migration.name
+            )
+        })?;
         tx.execute(
             "INSERT INTO schema_migrations (version, name) VALUES (?1, ?2)",
             params![migration.version, migration.name],
@@ -352,13 +347,12 @@ impl Database {
             bail!("no rollback script for unknown migration {}", last.version);
         };
         let tx = self.conn.transaction()?;
-        tx.execute_batch(migration.down)
-            .with_context(|| {
-                format!(
-                    "rolling back migration {} ({}) failed",
-                    migration.version, migration.name
-                )
-            })?;
+        tx.execute_batch(migration.down).with_context(|| {
+            format!(
+                "rolling back migration {} ({}) failed",
+                migration.version, migration.name
+            )
+        })?;
         tx.execute(
             "DELETE FROM schema_migrations WHERE version = ?1",
             params![migration.version],
@@ -564,7 +558,9 @@ impl Database {
         }
         drop(src);
         // Keep WAL mode and migrate older snapshots to the current schema.
-        let _: String = self.conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        let _: String = self
+            .conn
+            .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         self.migrate().context("migrating restored database")?;
         let integrity = self.integrity_check()?;
         if integrity != "ok" {
@@ -702,7 +698,10 @@ mod tests {
         assert_eq!(db.journal_mode().unwrap().to_lowercase(), "wal");
         assert!(db.foreign_keys_enabled().unwrap());
         assert_eq!(db.integrity_check().unwrap(), "ok");
-        assert!(db.fts5_compiled().unwrap(), "bundled SQLite must enable FTS5");
+        assert!(
+            db.fts5_compiled().unwrap(),
+            "bundled SQLite must enable FTS5"
+        );
     }
 
     #[test]
@@ -742,7 +741,10 @@ mod tests {
         assert_eq!(db.schema_version().unwrap(), 4);
         let notes = db.list_notes().unwrap();
         assert_eq!(notes.len(), 1);
-        assert!(!notes[0].pinned, "new column defaults to 0 for existing rows");
+        assert!(
+            !notes[0].pinned,
+            "new column defaults to 0 for existing rows"
+        );
         assert_eq!(notes[0].tag, "");
         assert_eq!(notes[0].variant, "default");
     }
@@ -750,8 +752,12 @@ mod tests {
     #[test]
     fn fts5_search_and_triggers_stay_in_sync() {
         let db = Database::open_in_memory().unwrap();
-        db.create_note("GPUI window snapping", "Snap windows to screen edges", false)
-            .unwrap();
+        db.create_note(
+            "GPUI window snapping",
+            "Snap windows to screen edges",
+            false,
+        )
+        .unwrap();
         db.create_note("SQLite migrations", "WAL mode and FTS5 triggers", true)
             .unwrap();
 
@@ -765,12 +771,17 @@ mod tests {
 
         // Update & delete triggers keep the external-content FTS index valid.
         db.connection()
-            .execute("UPDATE notes SET title = 'Renamed', body = 'tray icon' WHERE id = 1", [])
+            .execute(
+                "UPDATE notes SET title = 'Renamed', body = 'tray icon' WHERE id = 1",
+                [],
+            )
             .unwrap();
         assert!(db.search_notes("snapping").unwrap().is_empty());
         assert_eq!(db.search_notes("tray").unwrap().len(), 1);
 
-        db.connection().execute("DELETE FROM notes WHERE id = 1", []).unwrap();
+        db.connection()
+            .execute("DELETE FROM notes WHERE id = 1", [])
+            .unwrap();
         assert!(db.search_notes("tray").unwrap().is_empty());
         assert_eq!(db.integrity_check().unwrap(), "ok");
     }
@@ -794,7 +805,8 @@ mod tests {
         let applied = db.migrate().unwrap();
         assert_eq!(applied.len(), 4);
         assert_eq!(db.schema_version().unwrap(), 4);
-        db.create_note("after rollback", "still works", false).unwrap();
+        db.create_note("after rollback", "still works", false)
+            .unwrap();
         assert_eq!(db.list_notes().unwrap().len(), 1);
     }
 
@@ -841,7 +853,12 @@ mod tests {
         let db = Database::open(&path).unwrap();
         assert_eq!(db.get_note(id).unwrap().unwrap().title, "Draft");
         assert!(db.update_note(id, "Final title", "updated body").unwrap());
-        assert!(db.search_notes("updated").unwrap().iter().any(|n| n.id == id));
+        assert!(
+            db.search_notes("updated")
+                .unwrap()
+                .iter()
+                .any(|n| n.id == id)
+        );
         assert!(db.delete_note(id).unwrap());
         assert!(db.get_note(id).unwrap().is_none());
         assert!(!db.delete_note(id).unwrap());
@@ -893,7 +910,12 @@ mod tests {
 
         assert!(db.set_todo_completed(first, false).unwrap());
         assert_eq!(
-            db.list_todos().unwrap().iter().find(|t| t.id == first).unwrap().completed,
+            db.list_todos()
+                .unwrap()
+                .iter()
+                .find(|t| t.id == first)
+                .unwrap()
+                .completed,
             false
         );
         assert!(db.delete_todo(second).unwrap());
@@ -906,7 +928,10 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         assert_eq!(db.get_setting("language").unwrap(), None);
         db.set_setting("language", "zh-CN").unwrap();
-        assert_eq!(db.get_setting("language").unwrap().as_deref(), Some("zh-CN"));
+        assert_eq!(
+            db.get_setting("language").unwrap().as_deref(),
+            Some("zh-CN")
+        );
         db.set_setting("language", "en").unwrap();
         assert_eq!(db.get_setting("language").unwrap().as_deref(), Some("en"));
         db.set_setting("theme", "dark").unwrap();
@@ -934,7 +959,10 @@ mod tests {
             )
             .unwrap();
         let err = validate_database_file(&newer).unwrap_err();
-        assert!(format!("{err:#}").contains("newer than supported"), "err={err:#}");
+        assert!(
+            format!("{err:#}").contains("newer than supported"),
+            "err={err:#}"
+        );
 
         // Corrupt / non-SQLite files are rejected.
         let broken = dir.path().join("broken.db");
@@ -958,20 +986,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source_path = dir.path().join("source.db");
         let source = Database::open(&source_path).unwrap();
-        source.create_note("Restored", "snap* keyword", true).unwrap();
+        source
+            .create_note("Restored", "snap* keyword", true)
+            .unwrap();
         source.create_todo("restored todo").unwrap();
         source.set_setting("theme", "dark").unwrap();
         drop(source);
 
         let mut live = Database::open(&dir.path().join("live.db")).unwrap();
-        live.create_note("Old local", "should disappear", false).unwrap();
+        live.create_note("Old local", "should disappear", false)
+            .unwrap();
         live.restore_from_file(&source_path).unwrap();
         assert_eq!(live.schema_version().unwrap(), 4);
         assert_eq!(live.integrity_check().unwrap(), "ok");
         let notes = live.list_notes().unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].title, "Restored");
-        assert!(live.search_notes("snap*").unwrap().iter().any(|n| n.title == "Restored"));
+        assert!(
+            live.search_notes("snap*")
+                .unwrap()
+                .iter()
+                .any(|n| n.title == "Restored")
+        );
         assert_eq!(live.list_todos().unwrap().len(), 1);
         assert_eq!(live.get_setting("theme").unwrap().as_deref(), Some("dark"));
 
@@ -1002,7 +1038,12 @@ mod tests {
         let notes = db.list_notes().unwrap();
         assert_eq!(notes.len(), 2);
         assert!(notes.iter().any(|n| n.title == "Imported two"));
-        assert!(db.search_notes("restore*").unwrap().iter().any(|n| n.title == "Imported one"));
+        assert!(
+            db.search_notes("restore*")
+                .unwrap()
+                .iter()
+                .any(|n| n.title == "Imported one")
+        );
         assert_eq!(db.list_todos().unwrap().len(), 1);
         assert_eq!(db.get_setting("language").unwrap().as_deref(), Some("en"));
     }
@@ -1061,9 +1102,11 @@ mod tests {
         assert!(notes[0].pinned);
         let todos = db.list_todos().unwrap();
         assert_eq!(todos.len(), 2);
-        assert!(todos.iter().all(|t| t.priority == "normal"
-            && t.due_at.is_none()
-            && t.source_note_id.is_none()));
+        assert!(
+            todos.iter().all(|t| t.priority == "normal"
+                && t.due_at.is_none()
+                && t.source_note_id.is_none())
+        );
     }
 
     #[test]
@@ -1086,12 +1129,20 @@ mod tests {
             // Old columns remain readable after rollback.
             let title: String = db
                 .connection()
-                .query_row("SELECT title FROM notes WHERE id = ?1", params![note_id], |r| r.get(0))
+                .query_row(
+                    "SELECT title FROM notes WHERE id = ?1",
+                    params![note_id],
+                    |r| r.get(0),
+                )
                 .unwrap();
             assert_eq!(title, "带标签");
             let todo_title: String = db
                 .connection()
-                .query_row("SELECT title FROM todos WHERE id = ?1", params![todo_id], |r| r.get(0))
+                .query_row(
+                    "SELECT title FROM todos WHERE id = ?1",
+                    params![todo_id],
+                    |r| r.get(0),
+                )
                 .unwrap();
             assert_eq!(todo_title, "带元信息");
 
@@ -1158,30 +1209,55 @@ mod tests {
         let todo_id = db
             .create_todo_with_meta("写周报", Some("2026-12-18T18:00"), "HIGH", Some(note_id))
             .unwrap();
-        let todo = db.list_todos().unwrap().into_iter().find(|t| t.id == todo_id).unwrap();
+        let todo = db
+            .list_todos()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == todo_id)
+            .unwrap();
         assert_eq!(todo.priority, "high");
         assert_eq!(todo.due_at.as_deref(), Some("2026-12-18T18:00"));
         assert_eq!(todo.source_note_id, Some(note_id));
 
-        assert!(db
-            .update_todo_meta(todo_id, Some("2026-12-19T09:00"), "low", None)
-            .unwrap());
-        let todo = db.list_todos().unwrap().into_iter().find(|t| t.id == todo_id).unwrap();
+        assert!(
+            db.update_todo_meta(todo_id, Some("2026-12-19T09:00"), "low", None)
+                .unwrap()
+        );
+        let todo = db
+            .list_todos()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == todo_id)
+            .unwrap();
         assert_eq!(todo.priority, "low");
         assert_eq!(todo.due_at.as_deref(), Some("2026-12-19T09:00"));
         assert_eq!(todo.source_note_id, None);
 
         // Deleting the source note clears the reference.
-        assert!(db
-            .update_todo_meta(todo_id, None, "weird", Some(note_id))
-            .unwrap());
+        assert!(
+            db.update_todo_meta(todo_id, None, "weird", Some(note_id))
+                .unwrap()
+        );
         assert_eq!(
-            db.list_todos().unwrap().into_iter().find(|t| t.id == todo_id).unwrap().priority,
+            db.list_todos()
+                .unwrap()
+                .into_iter()
+                .find(|t| t.id == todo_id)
+                .unwrap()
+                .priority,
             "normal"
         );
         assert!(db.delete_note(note_id).unwrap());
-        let todo = db.list_todos().unwrap().into_iter().find(|t| t.id == todo_id).unwrap();
-        assert_eq!(todo.source_note_id, None, "ON DELETE SET NULL must clear source");
+        let todo = db
+            .list_todos()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == todo_id)
+            .unwrap();
+        assert_eq!(
+            todo.source_note_id, None,
+            "ON DELETE SET NULL must clear source"
+        );
         assert!(db.foreign_keys_enabled().unwrap());
     }
 }

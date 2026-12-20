@@ -4,11 +4,10 @@ use anyhow::{Result, bail};
 use gpui::{ResizeEdge, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, GWL_STYLE, HWND_NOTOPMOST, HWND_TOPMOST, SW_RESTORE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, WS_BORDER, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
-    WS_SYSMENU, WS_THICKFRAME,
+    GWL_STYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SW_RESTORE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_BORDER, WS_CAPTION, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use super::{ChromeInfo, nc_lparam, resize_hit_test_code};
@@ -27,7 +26,11 @@ pub fn apply_borderless(window: &Window) -> Result<ChromeInfo> {
     unsafe {
         let style = GetWindowLongPtrW(hwnd as _, GWL_STYLE);
         let borderless_style = (style
-            & !((WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_SYSMENU | WS_MINIMIZEBOX
+            & !((WS_CAPTION
+                | WS_THICKFRAME
+                | WS_BORDER
+                | WS_SYSMENU
+                | WS_MINIMIZEBOX
                 | WS_MAXIMIZEBOX) as isize))
             | WS_POPUP as isize;
         SetWindowLongPtrW(hwnd as _, GWL_STYLE, borderless_style);
@@ -99,11 +102,7 @@ pub fn show_and_focus(window: &Window, pinned: bool) -> Result<()> {
     let hwnd = hwnd(window)?;
     unsafe {
         ShowWindow(hwnd as _, SW_RESTORE);
-        let insert_after = if pinned {
-            HWND_TOPMOST
-        } else {
-            HWND_NOTOPMOST
-        };
+        let insert_after = if pinned { HWND_TOPMOST } else { HWND_NOTOPMOST };
         let ok = SetWindowPos(
             hwnd as _,
             insert_after,

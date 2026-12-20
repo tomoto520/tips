@@ -71,7 +71,10 @@ pub struct I18n {
 impl I18n {
     pub fn new(locale: Locale) -> Self {
         let mut catalogs = BTreeMap::new();
-        catalogs.insert(Locale::En, parse_catalog(include_str!("../locales/en.json")));
+        catalogs.insert(
+            Locale::En,
+            parse_catalog(include_str!("../locales/en.json")),
+        );
         catalogs.insert(
             Locale::ZhCn,
             parse_catalog(include_str!("../locales/zh-CN.json")),
@@ -178,16 +181,10 @@ mod tests {
     #[test]
     fn interpolates_placeholders() {
         let i18n = I18n::new(Locale::En);
-        let text = i18n.tf(
-            "status.db",
-            &[("version", "2"), ("journal", "wal")],
-        );
+        let text = i18n.tf("status.db", &[("version", "2"), ("journal", "wal")]);
         assert_eq!(text, "SQLite: schema v2, journal wal");
 
-        let zh = I18n::new(Locale::ZhCn).tf(
-            "status.hotkey",
-            &[("hotkey", "Ctrl+Alt+Space")],
-        );
+        let zh = I18n::new(Locale::ZhCn).tf("status.hotkey", &[("hotkey", "Ctrl+Alt+Space")]);
         assert_eq!(zh, "全局快捷键：Ctrl+Alt+Space");
     }
 
@@ -215,9 +212,6 @@ mod tests {
             "zh-CN is missing keys: {:?}",
             i18n.missing_keys(Locale::ZhCn)
         );
-        assert_eq!(
-            i18n.catalog_len(Locale::ZhCn),
-            i18n.catalog_len(Locale::En)
-        );
+        assert_eq!(i18n.catalog_len(Locale::ZhCn), i18n.catalog_len(Locale::En));
     }
 }

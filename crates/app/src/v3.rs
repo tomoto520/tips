@@ -6,8 +6,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{BoxShadow, Rgba, px, rgb, rgba};
-use tips_core::db::Note;
 use time::{Date, Duration, OffsetDateTime};
+use tips_core::db::Note;
 
 static DARK: AtomicBool = AtomicBool::new(false);
 
@@ -20,11 +20,7 @@ pub fn is_dark() -> bool {
 }
 
 fn pick(light: u32, dark: u32) -> Rgba {
-    if is_dark() {
-        rgb(dark)
-    } else {
-        rgb(light)
-    }
+    if is_dark() { rgb(dark) } else { rgb(light) }
 }
 
 // --- Colors (light) ---------------------------------------------------------
@@ -262,9 +258,11 @@ pub fn shadow_raised() -> Vec<BoxShadow> {
 
 /// A zero-blur ring shadow (used for focus/dot rings).
 pub fn ring_shadow(color: Rgba, spread: f32) -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.), px(0.), color.into())
-        .blur_radius(px(0.))
-        .spread_radius(px(spread))]
+    vec![
+        BoxShadow::new(px(0.), px(0.), color.into())
+            .blur_radius(px(0.))
+            .spread_radius(px(spread)),
+    ]
 }
 
 /// `0 1px 3px rgba(30,22,12,.28)` for switch thumb.
@@ -390,7 +388,8 @@ pub fn strip_markdown(text: &str) -> String {
         if chars[i] == '!' && i + 1 < chars.len() && chars[i + 1] == '[' {
             if let Some(close_alt) = (i + 2..chars.len()).find(|&j| chars[j] == ']') {
                 if close_alt + 1 < chars.len() && chars[close_alt + 1] == '(' {
-                    if let Some(rel_close) = (close_alt + 2..chars.len()).find(|&j| chars[j] == ')') {
+                    if let Some(rel_close) = (close_alt + 2..chars.len()).find(|&j| chars[j] == ')')
+                    {
                         step1.push(' ');
                         i = rel_close + 1;
                         continue;
@@ -410,7 +409,9 @@ pub fn strip_markdown(text: &str) -> String {
         if chars[i] == '[' {
             if let Some(close_label) = (i + 1..chars.len()).find(|&j| chars[j] == ']') {
                 if close_label + 1 < chars.len() && chars[close_label + 1] == '(' {
-                    if let Some(rel_close) = (close_label + 2..chars.len()).find(|&j| chars[j] == ')') {
+                    if let Some(rel_close) =
+                        (close_label + 2..chars.len()).find(|&j| chars[j] == ')')
+                    {
                         for c in &chars[i + 1..close_label] {
                             step2.push(*c);
                         }
@@ -597,7 +598,11 @@ pub fn due_is_urgent(due_at: Option<&str>, today: &str) -> bool {
 /// Parse lightweight quick-add syntax:
 /// - `!high` / `!low` / `!normal` sets priority
 /// - `18:00`, `今天 18:00`, `明天 09:30` sets a due timestamp
-pub fn parse_quick_todo(raw: &str, today: &str, tomorrow: &str) -> (String, Option<String>, &'static str) {
+pub fn parse_quick_todo(
+    raw: &str,
+    today: &str,
+    tomorrow: &str,
+) -> (String, Option<String>, &'static str) {
     let mut text = raw.trim().to_string();
     let mut priority = "normal";
     let lower = text.to_lowercase();
@@ -648,11 +653,7 @@ pub fn parse_quick_todo(raw: &str, today: &str, tomorrow: &str) -> (String, Opti
             }
         }
         if let Some(prefix) = day_prefix {
-            let date = if prefix == today {
-                today
-            } else {
-                tomorrow
-            };
+            let date = if prefix == today { today } else { tomorrow };
             if due.is_none() {
                 due = Some(format!("{date}T09:00"));
             }
@@ -780,9 +781,7 @@ fn drop_asset_tokens(text: &str) -> String {
     while let Some(pos) = rest.find("assets/") {
         out.push_str(&rest[..pos]);
         let after = &rest[pos + "assets/".len()..];
-        let end = after
-            .find(char::is_whitespace)
-            .unwrap_or(after.len());
+        let end = after.find(char::is_whitespace).unwrap_or(after.len());
         rest = &after[end..];
     }
     out.push_str(rest);
@@ -805,7 +804,8 @@ mod tests {
         assert_eq!(pri, "normal");
         assert_eq!(due.as_deref(), Some("2026-12-19T09:30"));
 
-        let (title, due, pri) = parse_quick_todo("18:00 给客户回电话 !low", "2026-12-18", "2026-12-19");
+        let (title, due, pri) =
+            parse_quick_todo("18:00 给客户回电话 !low", "2026-12-18", "2026-12-19");
         assert_eq!(title, "给客户回电话");
         assert_eq!(pri, "low");
         assert_eq!(due.as_deref(), Some("2026-12-18T18:00"));
@@ -814,9 +814,14 @@ mod tests {
     #[test]
     fn hotkey_and_excerpt_helpers() {
         assert_eq!(hotkey_keys("Ctrl+Alt+Space"), vec!["Ctrl", "Alt", "Space"]);
-        assert_eq!(plain_excerpt("# 标题\n\n正文 **加粗** ![图](a.png)", 40), "标题 正文 加粗");
         assert_eq!(
-            strip_markdown("## 要讲清楚的三件事\n1. **置顶吸附**：拖到边缘\n- [ ] 带上打印稿\n> 引用 [链接](https://x.y) `code`"),
+            plain_excerpt("# 标题\n\n正文 **加粗** ![图](a.png)", 40),
+            "标题 正文 加粗"
+        );
+        assert_eq!(
+            strip_markdown(
+                "## 要讲清楚的三件事\n1. **置顶吸附**：拖到边缘\n- [ ] 带上打印稿\n> 引用 [链接](https://x.y) `code`"
+            ),
             "要讲清楚的三件事 置顶吸附：拖到边缘 带上打印稿 引用 链接 code"
         );
         assert_eq!(
@@ -824,10 +829,7 @@ mod tests {
             "列表 第一项 第二项"
         );
         assert_eq!(word_count("你好 world"), 3);
-        assert_eq!(
-            word_count("你好，世界！Don't stop—well-known 2026。"),
-            8
-        );
+        assert_eq!(word_count("你好，世界！Don't stop—well-known 2026。"), 8);
         assert_eq!(
             word_count("![图](assets/x.png)\n\n## 标题\n正文 assets/foo.png 结束"),
             6

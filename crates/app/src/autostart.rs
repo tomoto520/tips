@@ -220,8 +220,8 @@ pub fn current_path() -> Option<PathBuf> {
 #[cfg(target_os = "linux")]
 pub fn set_enabled(enabled: bool) -> Result<PathBuf, String> {
     let loc = location()?;
-    let exe = std::env::current_exe()
-        .map_err(|err| format!("resolve current executable: {err}"))?;
+    let exe =
+        std::env::current_exe().map_err(|err| format!("resolve current executable: {err}"))?;
     loc.set_enabled(&exe, enabled)
 }
 
@@ -241,7 +241,8 @@ mod windows_impl {
     fn open_run_key(access: u32) -> Result<HKEY, String> {
         let key = wide(WINDOWS_RUN_KEY);
         let mut handle: HKEY = std::ptr::null_mut();
-        let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, access, &mut handle) };
+        let status =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, access, &mut handle) };
         if status != ERROR_SUCCESS {
             return Err(format!("RegOpenKeyExW({WINDOWS_RUN_KEY}) failed: {status}"));
         }
@@ -280,8 +281,8 @@ mod windows_impl {
     }
 
     pub(super) fn set_enabled(enabled: bool) -> Result<PathBuf, String> {
-        let exe = std::env::current_exe()
-            .map_err(|err| format!("resolve current executable: {err}"))?;
+        let exe =
+            std::env::current_exe().map_err(|err| format!("resolve current executable: {err}"))?;
         let handle = open_run_key(KEY_SET_VALUE)?;
         let name = wide(WINDOWS_RUN_VALUE);
         let status = if enabled {
@@ -355,8 +356,8 @@ mod macos_impl {
 
     pub(super) fn set_enabled(enabled: bool) -> Result<PathBuf, String> {
         let home = home_dir().ok_or_else(|| "cannot resolve HOME".to_string())?;
-        let exe = std::env::current_exe()
-            .map_err(|err| format!("resolve current executable: {err}"))?;
+        let exe =
+            std::env::current_exe().map_err(|err| format!("resolve current executable: {err}"))?;
         let path = launch_agent_path(&home);
         set_plist_at(&path, &exe, enabled)
     }
@@ -401,10 +402,8 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "tips-autostart-{tag}-{}-{n}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tips-autostart-{tag}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

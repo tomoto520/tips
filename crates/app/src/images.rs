@@ -74,11 +74,7 @@ fn unique_image_dest(images_dir: &Path, now_ms: u64, original: &Path) -> PathBuf
 
 /// Validate and copy an image into `<data_dir>/images/`, returning the
 /// Markdown-relative path (`images/<file>`).
-pub fn import_image_file(
-    data_dir: &Path,
-    source: &Path,
-    now_ms: u64,
-) -> Result<String, String> {
+pub fn import_image_file(data_dir: &Path, source: &Path, now_ms: u64) -> Result<String, String> {
     validate_image_source(source)?;
     let images_dir = data_dir.join("images");
     std::fs::create_dir_all(&images_dir).map_err(|err| format!("create images dir: {err}"))?;
@@ -241,14 +237,8 @@ mod tests {
         let second = import_image_file(&data_dir, &source, 1234).unwrap();
         assert_eq!(first, "images/1234_My_Photo__1_.png");
         assert_eq!(second, "images/1234_My_Photo__1__1.png");
-        assert_eq!(
-            std::fs::read(data_dir.join(&first)).unwrap(),
-            b"png-bytes"
-        );
-        assert_eq!(
-            std::fs::read(data_dir.join(&second)).unwrap(),
-            b"png-bytes"
-        );
+        assert_eq!(std::fs::read(data_dir.join(&first)).unwrap(), b"png-bytes");
+        assert_eq!(std::fs::read(data_dir.join(&second)).unwrap(), b"png-bytes");
 
         let txt = root.join("notes.txt");
         std::fs::write(&txt, b"nope").unwrap();
@@ -345,7 +335,11 @@ mod tests {
             std::fs::write(images.join(name), b"img").unwrap();
         }
         let n1 = db
-            .create_note("one", "![one](images/one.png) ![s](images/shared.png)", false)
+            .create_note(
+                "one",
+                "![one](images/one.png) ![s](images/shared.png)",
+                false,
+            )
             .unwrap();
         db.create_note("two", "![s](images/shared.png) ![t](images/two.png)", false)
             .unwrap();
@@ -374,6 +368,9 @@ mod tests {
             append_image_markdown("", "images/a.png", "alt"),
             "![alt](images/a.png)\n"
         );
-        assert_eq!(image_dest_filename(1234, Path::new("/tmp/My Photo (1).png")), "1234_My_Photo__1_.png");
+        assert_eq!(
+            image_dest_filename(1234, Path::new("/tmp/My Photo (1).png")),
+            "1234_My_Photo__1_.png"
+        );
     }
 }

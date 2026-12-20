@@ -136,10 +136,7 @@ mod unix_impl {
         match std::fs::symlink_metadata(&path) {
             Ok(meta) => {
                 if meta.file_type().is_dir() {
-                    return Err(format!(
-                        "IPC socket path {} is a directory",
-                        path.display()
-                    ));
+                    return Err(format!("IPC socket path {} is a directory", path.display()));
                 }
                 // The single-instance lock is already held, so any leftover
                 // socket file belongs to a crashed process and is stale.
@@ -216,15 +213,17 @@ mod unix_impl {
 mod windows_impl {
     use super::*;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError, INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError,
+        INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile,
-        WriteFile,
+        CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+        ReadFile, WriteFile,
     };
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
+        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        WaitNamedPipeW,
     };
 
     fn wide(input: &str) -> Vec<u16> {
@@ -246,7 +245,10 @@ mod windows_impl {
                         CreateNamedPipeW(
                             name_w.as_ptr(),
                             PIPE_ACCESS_DUPLEX,
-                            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                            PIPE_TYPE_BYTE
+                                | PIPE_READMODE_BYTE
+                                | PIPE_WAIT
+                                | PIPE_REJECT_REMOTE_CLIENTS,
                             PIPE_UNLIMITED_INSTANCES,
                             256,
                             256,
@@ -381,10 +383,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let n = NEXT_TEMP.fetch_add(1, AtomicOrdering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "tips-ipc-{tag}-{}-{n}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tips-ipc-{tag}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -417,7 +416,10 @@ mod tests {
         let socket = ipc_socket_path(&dir);
         let server = InstanceServer::start(&dir).unwrap();
         assert_eq!(server.endpoint(), socket.display().to_string());
-        assert!(socket.exists(), "socket file should exist while server runs");
+        assert!(
+            socket.exists(),
+            "socket file should exist while server runs"
+        );
 
         send_show_window(&dir).unwrap();
         let mut got = None;

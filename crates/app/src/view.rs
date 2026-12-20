@@ -13,24 +13,23 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use gpui::prelude::FluentBuilder as _;
+use crate::v3;
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 #[cfg(feature = "gpui-component-ui")]
 use gpui::AppContext as _;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, FocusHandle, Image,
-    ImageFormat, Length, FontWeight,
-    ImageSource, InteractiveElement, IntoElement, KeyDownEvent, LineCap, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ObjectFit, ParentElement, Path, PathBuilder, PathStyle, Pixels, Render, ResizeEdge,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled,
-    StyledImage as _, Subscription, Task, Window, WindowAppearance, canvas, div, hsla, img,
-    linear_color_stop, linear_gradient, point, px, rgb, rgba, relative, rems, size,
-    transparent_black,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, FocusHandle,
+    FontWeight, Image, ImageFormat, ImageSource, InteractiveElement, IntoElement, KeyDownEvent,
+    Length, LineCap, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement, Path,
+    PathBuilder, PathStyle, Pixels, Render, ResizeEdge, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, StrokeOptions, Styled, StyledImage as _, Subscription, Task,
+    Window, WindowAppearance, canvas, div, hsla, img, linear_color_stop, linear_gradient, point,
+    px, relative, rems, rgb, rgba, size, transparent_black,
 };
-use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use tips_core::db::{Database, Note, Todo};
 use tips_core::i18n::{I18n, Locale};
 use tips_core::snap::{Rect, snap_rect};
-use crate::v3;
 
 use crate::autostart;
 use crate::backup;
@@ -40,9 +39,7 @@ use crate::images::{append_image_markdown, cleanup_orphan_images, import_image_f
 use crate::instance_ipc::{InstanceServer, IpcCommand};
 use crate::picker::{self, PickOutcome};
 use crate::platform;
-use crate::report::{
-    AutostartReport, HotkeyEvent as ReportHotkeyEvent, Report, SnapEvent, now_ms,
-};
+use crate::report::{AutostartReport, HotkeyEvent as ReportHotkeyEvent, Report, SnapEvent, now_ms};
 use crate::tray::{
     MENU_DEBUG_ID, MENU_PIN_ID, MENU_QUICK_NOTE_ID, MENU_QUICK_TODO_ID, MENU_QUIT_ID,
     MENU_SETTINGS_ID, MENU_SHOW_ID, TrayHandle,
@@ -203,46 +200,226 @@ struct ActionDef {
 }
 
 const HEADER_ACTIONS: &[ActionDef] = &[
-    ActionDef { id: "pin", icon: "pin", name_key: "ab.name.pin", desc_key: "ab.desc.pin", danger: false },
-    ActionDef { id: "settings", icon: "settings", name_key: "ab.name.settings", desc_key: "ab.desc.settings", danger: false },
-    ActionDef { id: "minimize", icon: "minus", name_key: "ab.name.minimize", desc_key: "ab.desc.minimize", danger: false },
-    ActionDef { id: "quick", icon: "sparkles", name_key: "ab.name.quick", desc_key: "ab.desc.quick", danger: false },
+    ActionDef {
+        id: "pin",
+        icon: "pin",
+        name_key: "ab.name.pin",
+        desc_key: "ab.desc.pin",
+        danger: false,
+    },
+    ActionDef {
+        id: "settings",
+        icon: "settings",
+        name_key: "ab.name.settings",
+        desc_key: "ab.desc.settings",
+        danger: false,
+    },
+    ActionDef {
+        id: "minimize",
+        icon: "minus",
+        name_key: "ab.name.minimize",
+        desc_key: "ab.desc.minimize",
+        danger: false,
+    },
+    ActionDef {
+        id: "quick",
+        icon: "sparkles",
+        name_key: "ab.name.quick",
+        desc_key: "ab.desc.quick",
+        danger: false,
+    },
 ];
 const MAIN_ACTIONS: &[ActionDef] = &[
-    ActionDef { id: "new-note", icon: "plus", name_key: "ab.name.new_note", desc_key: "ab.desc.new_note", danger: false },
-    ActionDef { id: "new-todo", icon: "list-todo", name_key: "ab.name.new_todo", desc_key: "ab.desc.new_todo", danger: false },
-    ActionDef { id: "quick", icon: "sparkles", name_key: "ab.name.quick", desc_key: "ab.desc.quick", danger: false },
-    ActionDef { id: "search", icon: "search", name_key: "ab.name.search", desc_key: "ab.desc.search", danger: false },
+    ActionDef {
+        id: "new-note",
+        icon: "plus",
+        name_key: "ab.name.new_note",
+        desc_key: "ab.desc.new_note",
+        danger: false,
+    },
+    ActionDef {
+        id: "new-todo",
+        icon: "list-todo",
+        name_key: "ab.name.new_todo",
+        desc_key: "ab.desc.new_todo",
+        danger: false,
+    },
+    ActionDef {
+        id: "quick",
+        icon: "sparkles",
+        name_key: "ab.name.quick",
+        desc_key: "ab.desc.quick",
+        danger: false,
+    },
+    ActionDef {
+        id: "search",
+        icon: "search",
+        name_key: "ab.name.search",
+        desc_key: "ab.desc.search",
+        danger: false,
+    },
 ];
 const EDITOR_ACTIONS: &[ActionDef] = &[
-    ActionDef { id: "edit", icon: "square-pen", name_key: "ab.name.edit", desc_key: "ab.desc.edit", danger: false },
-    ActionDef { id: "preview", icon: "eye", name_key: "ab.name.preview", desc_key: "ab.desc.preview", danger: false },
-    ActionDef { id: "image", icon: "image", name_key: "ab.name.image", desc_key: "ab.desc.image", danger: false },
-    ActionDef { id: "delete", icon: "trash", name_key: "ab.name.delete_note", desc_key: "ab.desc.delete_note", danger: true },
+    ActionDef {
+        id: "edit",
+        icon: "square-pen",
+        name_key: "ab.name.edit",
+        desc_key: "ab.desc.edit",
+        danger: false,
+    },
+    ActionDef {
+        id: "preview",
+        icon: "eye",
+        name_key: "ab.name.preview",
+        desc_key: "ab.desc.preview",
+        danger: false,
+    },
+    ActionDef {
+        id: "image",
+        icon: "image",
+        name_key: "ab.name.image",
+        desc_key: "ab.desc.image",
+        danger: false,
+    },
+    ActionDef {
+        id: "delete",
+        icon: "trash",
+        name_key: "ab.name.delete_note",
+        desc_key: "ab.desc.delete_note",
+        danger: true,
+    },
 ];
 const FORMAT_ACTIONS: &[ActionDef] = &[
-    ActionDef { id: "heading", icon: "heading-2", name_key: "ab.name.heading", desc_key: "ab.desc.heading", danger: false },
-    ActionDef { id: "bold", icon: "bold", name_key: "ab.name.bold", desc_key: "ab.desc.bold", danger: false },
-    ActionDef { id: "italic", icon: "italic", name_key: "ab.name.italic", desc_key: "ab.desc.italic", danger: false },
-    ActionDef { id: "list", icon: "list", name_key: "ab.name.list", desc_key: "ab.desc.list", danger: false },
-    ActionDef { id: "task", icon: "list-checks", name_key: "ab.name.task", desc_key: "ab.desc.task", danger: false },
-    ActionDef { id: "quote", icon: "quote", name_key: "ab.name.quote", desc_key: "ab.desc.quote", danger: false },
-    ActionDef { id: "code", icon: "code", name_key: "ab.name.code", desc_key: "ab.desc.code", danger: false },
-    ActionDef { id: "link", icon: "link", name_key: "ab.name.link", desc_key: "ab.desc.link", danger: false },
-    ActionDef { id: "image", icon: "image", name_key: "ab.name.image", desc_key: "ab.desc.image", danger: false },
+    ActionDef {
+        id: "heading",
+        icon: "heading-2",
+        name_key: "ab.name.heading",
+        desc_key: "ab.desc.heading",
+        danger: false,
+    },
+    ActionDef {
+        id: "bold",
+        icon: "bold",
+        name_key: "ab.name.bold",
+        desc_key: "ab.desc.bold",
+        danger: false,
+    },
+    ActionDef {
+        id: "italic",
+        icon: "italic",
+        name_key: "ab.name.italic",
+        desc_key: "ab.desc.italic",
+        danger: false,
+    },
+    ActionDef {
+        id: "list",
+        icon: "list",
+        name_key: "ab.name.list",
+        desc_key: "ab.desc.list",
+        danger: false,
+    },
+    ActionDef {
+        id: "task",
+        icon: "list-checks",
+        name_key: "ab.name.task",
+        desc_key: "ab.desc.task",
+        danger: false,
+    },
+    ActionDef {
+        id: "quote",
+        icon: "quote",
+        name_key: "ab.name.quote",
+        desc_key: "ab.desc.quote",
+        danger: false,
+    },
+    ActionDef {
+        id: "code",
+        icon: "code",
+        name_key: "ab.name.code",
+        desc_key: "ab.desc.code",
+        danger: false,
+    },
+    ActionDef {
+        id: "link",
+        icon: "link",
+        name_key: "ab.name.link",
+        desc_key: "ab.desc.link",
+        danger: false,
+    },
+    ActionDef {
+        id: "image",
+        icon: "image",
+        name_key: "ab.name.image",
+        desc_key: "ab.desc.image",
+        danger: false,
+    },
 ];
 const TODO_ACTIONS: &[ActionDef] = &[
-    ActionDef { id: "toggle", icon: "check", name_key: "ab.name.toggle_todo", desc_key: "ab.desc.toggle_todo", danger: false },
-    ActionDef { id: "copy", icon: "copy", name_key: "ab.name.copy_todo", desc_key: "ab.desc.copy_todo", danger: false },
-    ActionDef { id: "delete", icon: "trash", name_key: "ab.name.delete_todo", desc_key: "ab.desc.delete_todo", danger: true },
+    ActionDef {
+        id: "toggle",
+        icon: "check",
+        name_key: "ab.name.toggle_todo",
+        desc_key: "ab.desc.toggle_todo",
+        danger: false,
+    },
+    ActionDef {
+        id: "copy",
+        icon: "copy",
+        name_key: "ab.name.copy_todo",
+        desc_key: "ab.desc.copy_todo",
+        danger: false,
+    },
+    ActionDef {
+        id: "delete",
+        icon: "trash",
+        name_key: "ab.name.delete_todo",
+        desc_key: "ab.desc.delete_todo",
+        danger: true,
+    },
 ];
 const SETTINGS_ACTIONS: &[ActionDef] = &[
-    ActionDef { id: "appearance", icon: "sun", name_key: "ab.name.appearance", desc_key: "ab.desc.appearance", danger: false },
-    ActionDef { id: "shortcut", icon: "keyboard", name_key: "ab.name.shortcut", desc_key: "ab.desc.shortcut", danger: false },
-    ActionDef { id: "window", icon: "monitor", name_key: "ab.name.window", desc_key: "ab.desc.window", danger: false },
-    ActionDef { id: "data", icon: "lock", name_key: "ab.name.data", desc_key: "ab.desc.data", danger: false },
-    ActionDef { id: "backup", icon: "upload", name_key: "ab.name.backup", desc_key: "ab.desc.backup", danger: false },
-    ActionDef { id: "export", icon: "download", name_key: "ab.name.export", desc_key: "ab.desc.export", danger: false },
+    ActionDef {
+        id: "appearance",
+        icon: "sun",
+        name_key: "ab.name.appearance",
+        desc_key: "ab.desc.appearance",
+        danger: false,
+    },
+    ActionDef {
+        id: "shortcut",
+        icon: "keyboard",
+        name_key: "ab.name.shortcut",
+        desc_key: "ab.desc.shortcut",
+        danger: false,
+    },
+    ActionDef {
+        id: "window",
+        icon: "monitor",
+        name_key: "ab.name.window",
+        desc_key: "ab.desc.window",
+        danger: false,
+    },
+    ActionDef {
+        id: "data",
+        icon: "lock",
+        name_key: "ab.name.data",
+        desc_key: "ab.desc.data",
+        danger: false,
+    },
+    ActionDef {
+        id: "backup",
+        icon: "upload",
+        name_key: "ab.name.backup",
+        desc_key: "ab.desc.backup",
+        danger: false,
+    },
+    ActionDef {
+        id: "export",
+        icon: "download",
+        name_key: "ab.name.export",
+        desc_key: "ab.desc.export",
+        danger: false,
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -257,11 +434,7 @@ fn action_def(ctx: ActionCtx, id: &str) -> Option<&'static ActionDef> {
 }
 
 fn action_capacity(width: f32) -> u32 {
-    if width <= WIDE_LAYOUT_MIN_WIDTH {
-        2
-    } else {
-        3
-    }
+    if width <= WIDE_LAYOUT_MIN_WIDTH { 2 } else { 3 }
 }
 
 fn default_pinned_actions() -> BTreeMap<String, Vec<String>> {
@@ -269,7 +442,10 @@ fn default_pinned_actions() -> BTreeMap<String, Vec<String>> {
     for ctx in ActionCtx::ALL {
         map.insert(
             ctx.key().to_string(),
-            ctx.default_pinned().iter().map(|id| id.to_string()).collect(),
+            ctx.default_pinned()
+                .iter()
+                .map(|id| id.to_string())
+                .collect(),
         );
     }
     map
@@ -435,12 +611,7 @@ fn grain_layer() -> AnyElement {
     for _ in 0..6 {
         let mut row = div().flex().w_full().h(px(170.0)).flex_shrink_0();
         for _ in 0..6 {
-            row = row.child(
-                img(tile.clone())
-                    .w(px(170.0))
-                    .h(px(170.0))
-                    .flex_shrink_0(),
-            );
+            row = row.child(img(tile.clone()).w(px(170.0)).h(px(170.0)).flex_shrink_0());
         }
         layer = layer.child(row);
     }
@@ -641,15 +812,12 @@ impl AppView {
         }
         let font_size =
             parse_font_size_setting(db.get_setting("font_size").ok().flatten().as_deref());
-        let debug_terminal_enabled = parse_bool_setting(
-            db.get_setting("debug_terminal").ok().flatten().as_deref(),
-        );
-        let font_family = parse_font_family_setting(
-            db.get_setting("font_family").ok().flatten().as_deref(),
-        );
-        let pinned_actions = normalize_pinned_actions(
-            db.get_setting("pinned_actions").ok().flatten().as_deref(),
-        );
+        let debug_terminal_enabled =
+            parse_bool_setting(db.get_setting("debug_terminal").ok().flatten().as_deref());
+        let font_family =
+            parse_font_family_setting(db.get_setting("font_family").ok().flatten().as_deref());
+        let pinned_actions =
+            normalize_pinned_actions(db.get_setting("pinned_actions").ok().flatten().as_deref());
         window.set_rem_size(px(font_rem_size(font_size)));
         #[cfg(feature = "gpui-component-ui")]
         apply_component_font_size(font_size, cx);
@@ -669,14 +837,13 @@ impl AppView {
         report.ui.debug_terminal_visible =
             debug_terminal_visible(debug_terminal_enabled, debug_terminal_forced);
         report.ui.debug_terminal_forced = debug_terminal_forced;
-        report.ui.layout_mode = layout_mode_for_width(window.bounds().size.width.as_f32())
-            .to_string();
+        report.ui.layout_mode =
+            layout_mode_for_width(window.bounds().size.width.as_f32()).to_string();
         report.ui.active_tab = "notes".to_string();
         report.ui.window_resizable = true;
         report.ui.min_window_width = MIN_WINDOW_WIDTH;
         report.ui.min_window_height = MIN_WINDOW_HEIGHT;
-        report.ui.action_bar_capacity =
-            action_capacity(window.bounds().size.width.as_f32());
+        report.ui.action_bar_capacity = action_capacity(window.bounds().size.width.as_f32());
         report.ui.pinned_actions = pinned_actions.clone();
         let backup_on_startup = report.backup.on_startup;
         let backup_daily = report.backup.daily;
@@ -762,40 +929,32 @@ impl AppView {
                     .placeholder(title_placeholder)
                     .default_value(initial_title)
             });
-            let note_search_input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(search_placeholder)
-            });
+            let note_search_input =
+                cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
             let editor = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(1, 400)
                     .placeholder(editor_placeholder)
                     .default_value(initial_body)
             });
-            let todo_input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(todo_placeholder)
-            });
+            let todo_input = cx.new(|cx| InputState::new(window, cx).placeholder(todo_placeholder));
             let hotkey_input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(hotkey_placeholder)
                     .default_value(initial_hotkey_binding.clone())
             });
-            let image_path_input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(image_path_placeholder)
-            });
-            let image_alt_input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(image_alt_placeholder)
-            });
+            let image_path_input =
+                cx.new(|cx| InputState::new(window, cx).placeholder(image_path_placeholder));
+            let image_alt_input =
+                cx.new(|cx| InputState::new(window, cx).placeholder(image_alt_placeholder));
             let quick_note_input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .placeholder(quick_note_placeholder)
                     .submit_on_enter(true)
             });
-            let quick_todo_input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(quick_todo_placeholder)
-            });
-            let term_input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(term_placeholder)
-            });
+            let quick_todo_input =
+                cx.new(|cx| InputState::new(window, cx).placeholder(quick_todo_placeholder));
+            let term_input = cx.new(|cx| InputState::new(window, cx).placeholder(term_placeholder));
             (
                 title_input,
                 note_search_input,
@@ -896,8 +1055,7 @@ impl AppView {
                 window,
                 |this, _input, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
-                        this.quick_draft_note =
-                            this.quick_note_input.read(cx).value().to_string();
+                        this.quick_draft_note = this.quick_note_input.read(cx).value().to_string();
                     }
                     InputEvent::PressEnter { shift, .. } => {
                         if !*shift {
@@ -912,8 +1070,7 @@ impl AppView {
                 window,
                 |this, _input, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
-                        this.quick_draft_todo =
-                            this.quick_todo_input.read(cx).value().to_string();
+                        this.quick_draft_todo = this.quick_todo_input.read(cx).value().to_string();
                     }
                     InputEvent::PressEnter { .. } => this.save_quick_todo(window, cx),
                     _ => {}
@@ -943,7 +1100,10 @@ impl AppView {
                     // it is mapped, then re-assert EWMH state.
                     let current = window.bounds();
                     let target = Bounds::new(
-                        point(px(view.requested_origin.0 as f32), px(view.requested_origin.1 as f32)),
+                        point(
+                            px(view.requested_origin.0 as f32),
+                            px(view.requested_origin.1 as f32),
+                        ),
                         current.size,
                     );
                     if let Err(err) = platform::move_window(window, target) {
@@ -977,10 +1137,7 @@ impl AppView {
                                 state: "pressed".to_string(),
                                 count: view.hotkey_count,
                             });
-                            log::info!(
-                                "global hotkey pressed (count={})",
-                                view.hotkey_count
-                            );
+                            log::info!("global hotkey pressed (count={})", view.hotkey_count);
                             view.wake_and_focus(window, "hotkey", cx);
                             #[cfg(feature = "gpui-component-ui")]
                             view.toggle_quick_capture(window, cx);
@@ -1040,9 +1197,7 @@ impl AppView {
                         }
                     }
                     if wake_requests > 0 {
-                        log::info!(
-                            "instance IPC: show-window received (count={wake_requests})"
-                        );
+                        log::info!("instance IPC: show-window received (count={wake_requests})");
                         view.report.instance.wake_requests += wake_requests;
                         view.report.instance.last_wake_ms = Some(now_ms());
                         view.recover_hidden_opacity(window, "instance wake", cx);
@@ -1062,11 +1217,7 @@ impl AppView {
                     }
                     // Debounced autosave for the editor.
                     #[cfg(feature = "gpui-component-ui")]
-                    if view.dirty
-                        && view
-                            .autosave_due
-                            .is_some_and(|due| Instant::now() >= due)
-                    {
+                    if view.dirty && view.autosave_due.is_some_and(|due| Instant::now() >= due) {
                         view.flush_autosave(cx);
                         changed = true;
                     }
@@ -1388,12 +1539,13 @@ impl AppView {
         let _ = window;
         // Refresh tray menu labels/tooltip in place for the new locale.
         let i18n_snapshot = self.i18n.clone();
-        let refresh_outcome = self.tray.as_mut().map(|tray| {
-            match tray.refresh_labels(&i18n_snapshot) {
-                Ok(()) => Ok(tray.labels()),
-                Err(err) => Err(err),
-            }
-        });
+        let refresh_outcome =
+            self.tray
+                .as_mut()
+                .map(|tray| match tray.refresh_labels(&i18n_snapshot) {
+                    Ok(()) => Ok(tray.labels()),
+                    Err(err) => Err(err),
+                });
         match refresh_outcome {
             Some(Ok(labels)) => {
                 self.report.tray.menu_locale = locale.code().to_string();
@@ -1428,17 +1580,20 @@ impl AppView {
         self.hotkey_input
             .update(cx, |state, cx| state.set_placeholder(hotkey, window, cx));
         let image_path = self.i18n.t("image.path_placeholder");
-        self.image_path_input
-            .update(cx, |state, cx| state.set_placeholder(image_path, window, cx));
+        self.image_path_input.update(cx, |state, cx| {
+            state.set_placeholder(image_path, window, cx)
+        });
         let image_alt = self.i18n.t("image.alt_placeholder");
         self.image_alt_input
             .update(cx, |state, cx| state.set_placeholder(image_alt, window, cx));
         let quick_note = self.i18n.t("quick.placeholder.note");
-        self.quick_note_input
-            .update(cx, |state, cx| state.set_placeholder(quick_note, window, cx));
+        self.quick_note_input.update(cx, |state, cx| {
+            state.set_placeholder(quick_note, window, cx)
+        });
         let quick_todo = self.i18n.t("quick.placeholder.todo");
-        self.quick_todo_input
-            .update(cx, |state, cx| state.set_placeholder(quick_todo, window, cx));
+        self.quick_todo_input.update(cx, |state, cx| {
+            state.set_placeholder(quick_todo, window, cx)
+        });
         let term = self.i18n.t("debug_terminal.placeholder");
         self.term_input
             .update(cx, |state, cx| state.set_placeholder(term, window, cx));
@@ -1488,7 +1643,10 @@ impl AppView {
             return;
         }
         self.pinned = enabled;
-        if let Err(err) = self.db.set_setting("pinned", if enabled { "1" } else { "0" }) {
+        if let Err(err) = self
+            .db
+            .set_setting("pinned", if enabled { "1" } else { "0" })
+        {
             self.record_error("save pin state", err, cx);
         }
         match platform::set_always_on_top(window, enabled) {
@@ -1518,7 +1676,10 @@ impl AppView {
             return;
         }
         self.snap_enabled = enabled;
-        if let Err(err) = self.db.set_setting("snap_enabled", if enabled { "1" } else { "0" }) {
+        if let Err(err) = self
+            .db
+            .set_setting("snap_enabled", if enabled { "1" } else { "0" })
+        {
             self.record_error("save snap setting", err, cx);
         }
         self.report.ui.snap_enabled = enabled;
@@ -1568,7 +1729,10 @@ impl AppView {
         }
         self.report.ui.pinned_actions = self.pinned_actions.clone();
         self.report.write(self.report_path.as_deref());
-        log::info!("action pin toggled: ctx={} id={id} pinned={pinned}", ctx.key());
+        log::info!(
+            "action pin toggled: ctx={} id={id} pinned={pinned}",
+            ctx.key()
+        );
         cx.notify();
     }
 
@@ -1616,12 +1780,7 @@ impl AppView {
     fn on_search_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(feature = "gpui-component-ui")]
         {
-            self.note_search_query = self
-                .note_search_input
-                .read(cx)
-                .value()
-                .trim()
-                .to_string();
+            self.note_search_query = self.note_search_input.read(cx).value().trim().to_string();
         }
         let query = self.note_search_query.clone();
         let visible = self
@@ -1665,12 +1824,7 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn apply_markdown_format(
-        &mut self,
-        kind: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn apply_markdown_format(&mut self, kind: &str, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.editor.read(cx).value().to_string();
         let selection = self.editor.read(cx).selected_range();
         let (next, range) = markdown_format(kind, &current, selection);
@@ -1906,9 +2060,8 @@ impl AppView {
         if parse_opacity_setting(opacity_raw.as_deref()) == 0 {
             let _ = self.db.set_setting("opacity", &opacity.to_string());
         }
-        let font_size = parse_font_size_setting(
-            self.db.get_setting("font_size").ok().flatten().as_deref(),
-        );
+        let font_size =
+            parse_font_size_setting(self.db.get_setting("font_size").ok().flatten().as_deref());
         let debug_terminal = parse_bool_setting(
             self.db
                 .get_setting("debug_terminal")
@@ -1916,9 +2069,8 @@ impl AppView {
                 .flatten()
                 .as_deref(),
         );
-        let font_family = parse_font_family_setting(
-            self.db.get_setting("font_family").ok().flatten().as_deref(),
-        );
+        let font_family =
+            parse_font_family_setting(self.db.get_setting("font_family").ok().flatten().as_deref());
         let pinned = self
             .db
             .get_setting("pinned")
@@ -1935,7 +2087,11 @@ impl AppView {
             .unwrap_or(true);
         let schedule = backup::read_schedule(&self.db);
         let pinned_actions = normalize_pinned_actions(
-            self.db.get_setting("pinned_actions").ok().flatten().as_deref(),
+            self.db
+                .get_setting("pinned_actions")
+                .ok()
+                .flatten()
+                .as_deref(),
         );
         self.opacity_percent = opacity;
         self.font_size = font_size;
@@ -2026,7 +2182,10 @@ impl AppView {
         let h = 680.0_f32;
         window.resize(size(px(w), px(h)));
         let target = Bounds::new(
-            point(px(self.requested_origin.0 as f32), px(self.requested_origin.1 as f32)),
+            point(
+                px(self.requested_origin.0 as f32),
+                px(self.requested_origin.1 as f32),
+            ),
             size(px(w), px(h)),
         );
         match platform::move_window(window, target) {
@@ -2140,11 +2299,7 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn load_selected_note_into_inputs(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn load_selected_note_into_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (title, body) = self
             .selected_note_id
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
@@ -2220,8 +2375,7 @@ impl AppView {
         self.action_menu_return_focus = None;
         self.report.ui.action_menu_open = None;
         self.tab = Tab::Notes;
-        self.editor
-            .update(cx, |state, cx| state.focus(window, cx));
+        self.editor.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
     }
 
@@ -2245,7 +2399,11 @@ impl AppView {
             .map(v3::note_tag)
             .unwrap_or(v3::Tag::Plain);
         let next = current.cycle();
-        let variant = if next == v3::Tag::Thought { "sage" } else { "default" };
+        let variant = if next == v3::Tag::Thought {
+            "sage"
+        } else {
+            "default"
+        };
         match self.db.update_note_meta(id, next.key(), variant) {
             Ok(_) => {
                 if let Some(note) = self.notes.iter_mut().find(|note| note.id == id) {
@@ -2294,8 +2452,7 @@ impl AppView {
                 self.tab = Tab::Notes;
                 self.editor_open = true;
                 self.editor_image_error = None;
-                self.editor
-                    .update(cx, |state, cx| state.focus(window, cx));
+                self.editor.update(cx, |state, cx| state.focus(window, cx));
                 log::info!("note created: id={id}");
                 cx.notify();
             }
@@ -2442,9 +2599,7 @@ impl AppView {
                 self.hotkey_error = Some(message.clone());
                 self.hotkey_saved_notice = false;
                 self.report.hotkey.error = Some(message.clone());
-                self.report
-                    .errors
-                    .push(format!("hotkey update: {message}"));
+                self.report.errors.push(format!("hotkey update: {message}"));
                 self.report.write(self.report_path.as_deref());
                 cx.notify();
             }
@@ -2463,12 +2618,7 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn open_quick_capture(
-        &mut self,
-        kind: QuickKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_quick_capture(&mut self, kind: QuickKind, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_autosave(cx);
         self.quick_open = true;
         self.report.ui.quick_capture_open = true;
@@ -2476,12 +2626,7 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn switch_quick_kind(
-        &mut self,
-        kind: QuickKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn switch_quick_kind(&mut self, kind: QuickKind, window: &mut Window, cx: &mut Context<Self>) {
         // Persist the visible draft before switching between Note/Todo tabs.
         if self.quick_kind == QuickKind::Note {
             self.quick_draft_note = self.quick_note_input.read(cx).value().to_string();
@@ -2768,15 +2913,9 @@ impl AppView {
                                     .compact()
                                     .when(note_active, |b| b.primary())
                                     .when(!note_active, |b| b.ghost())
-                                    .on_click(cx.listener(
-                                        |this, _: &ClickEvent, window, cx| {
-                                            this.switch_quick_kind(
-                                                QuickKind::Note,
-                                                window,
-                                                cx,
-                                            )
-                                        },
-                                    )),
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.switch_quick_kind(QuickKind::Note, window, cx)
+                                    })),
                             )
                             .child(
                                 Button::new("quick-tab-todo")
@@ -2784,15 +2923,9 @@ impl AppView {
                                     .compact()
                                     .when(!note_active, |b| b.primary())
                                     .when(note_active, |b| b.ghost())
-                                    .on_click(cx.listener(
-                                        |this, _: &ClickEvent, window, cx| {
-                                            this.switch_quick_kind(
-                                                QuickKind::Todo,
-                                                window,
-                                                cx,
-                                            )
-                                        },
-                                    )),
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.switch_quick_kind(QuickKind::Todo, window, cx)
+                                    })),
                             ),
                     ),
             );
@@ -2834,26 +2967,22 @@ impl AppView {
                             .label(cancel_label)
                             .ghost()
                             .compact()
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.close_quick_capture(window, cx)
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.close_quick_capture(window, cx)
+                            })),
                     )
                     .child(
                         Button::new("quick-save")
                             .label(save_label)
                             .primary()
                             .compact()
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    if this.quick_kind == QuickKind::Note {
-                                        this.save_quick_note(window, cx);
-                                    } else {
-                                        this.save_quick_todo(window, cx);
-                                    }
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                if this.quick_kind == QuickKind::Note {
+                                    this.save_quick_note(window, cx);
+                                } else {
+                                    this.save_quick_todo(window, cx);
+                                }
+                            })),
                     ),
             );
 
@@ -2893,8 +3022,7 @@ impl AppView {
             return;
         }
         if self.note_mode == NoteMode::Edit {
-            self.editor
-                .update(cx, |state, cx| state.focus(window, cx));
+            self.editor.update(cx, |state, cx| state.focus(window, cx));
         } else {
             self.title_input
                 .update(cx, |state, cx| state.focus(window, cx));
@@ -3113,10 +3241,7 @@ impl AppView {
             Err(err) => {
                 log::error!("backup failed: {err}");
                 self.data_notice = None;
-                self.data_error = Some(
-                    self.i18n
-                        .tf("settings.data.error", &[("error", &err)]),
-                );
+                self.data_error = Some(self.i18n.tf("settings.data.error", &[("error", &err)]));
                 self.report.errors.push(format!("backup: {err}"));
             }
         }
@@ -3147,10 +3272,7 @@ impl AppView {
             Err(err) => {
                 log::error!("export failed: {err}");
                 self.data_notice = None;
-                self.data_error = Some(
-                    self.i18n
-                        .tf("settings.data.error", &[("error", &err)]),
-                );
+                self.data_error = Some(self.i18n.tf("settings.data.error", &[("error", &err)]));
                 self.report.errors.push(format!("export: {err}"));
             }
         }
@@ -3172,10 +3294,7 @@ impl AppView {
             Err(err) => {
                 log::error!("backup schedule update failed: {err}");
                 self.data_notice = None;
-                self.data_error = Some(
-                    self.i18n
-                        .tf("settings.data.error", &[("error", &err)]),
-                );
+                self.data_error = Some(self.i18n.tf("settings.data.error", &[("error", &err)]));
                 self.report.errors.push(format!("backup schedule: {err}"));
             }
         }
@@ -3191,10 +3310,7 @@ impl AppView {
             Err(err) => {
                 log::error!("restore unavailable: {err}");
                 self.data_notice = None;
-                self.data_error = Some(
-                    self.i18n
-                        .tf("settings.data.error", &[("error", &err)]),
-                );
+                self.data_error = Some(self.i18n.tf("settings.data.error", &[("error", &err)]));
                 self.report.backup.last_restore_error = Some(err.clone());
                 self.report.errors.push(format!("restore: {err}"));
                 self.report.write(self.report_path.as_deref());
@@ -3249,10 +3365,7 @@ impl AppView {
             Err(err) => {
                 log::error!("restore failed: {err}");
                 self.data_notice = None;
-                self.data_error = Some(
-                    self.i18n
-                        .tf("settings.data.error", &[("error", &err)]),
-                );
+                self.data_error = Some(self.i18n.tf("settings.data.error", &[("error", &err)]));
                 self.report.backup.last_restore_error = Some(err.clone());
                 self.report.errors.push(format!("restore: {err}"));
             }
@@ -3285,13 +3398,9 @@ impl AppView {
         let tray_status = if self.report.tray.initialized {
             self.i18n.t("common.enabled")
         } else {
-            let error = self
-                .report
-                .tray
-                .error
-                .as_deref()
-                .unwrap_or("unknown error");
-            self.i18n.tf("common.failed", &[("error", &truncate(error, 140))])
+            let error = self.report.tray.error.as_deref().unwrap_or("unknown error");
+            self.i18n
+                .tf("common.failed", &[("error", &truncate(error, 140))])
         };
         lines.push(format!(
             "• {}",
@@ -3398,9 +3507,7 @@ impl AppView {
                     this.close_action_menu(window, cx);
                     return;
                 }
-                if event.keystroke.modifiers.control
-                    && matches!(key, "`" | "grave" | "backquote")
-                {
+                if event.keystroke.modifiers.control && matches!(key, "`" | "grave" | "backquote") {
                     if this.debug_terminal_visible() && !this.debug_terminal_forced {
                         this.set_debug_terminal(false, cx);
                     } else {
@@ -3427,16 +3534,14 @@ impl AppView {
         if subpage {
             root = root.child(content);
         } else {
-            root = root
-                .child(tabs)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .child(content),
-                );
+            root = root.child(tabs).child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(content),
+            );
         }
 
         root = root.child(grain_layer());
@@ -3701,11 +3806,8 @@ impl AppView {
                 muted_foreground
             };
             let row_suffix = menu.todo_id.unwrap_or(0);
-            let row_id = SharedString::from(format!(
-                "ab-row-{}-{}-{row_suffix}",
-                menu.ctx.key(),
-                def.id
-            ));
+            let row_id =
+                SharedString::from(format!("ab-row-{}-{}-{row_suffix}", menu.ctx.key(), def.id));
             let row = div()
                 .id(row_id)
                 .flex()
@@ -3799,10 +3901,10 @@ impl AppView {
             .text_xs()
             .line_height(rems(1.3))
             .text_color(muted_foreground)
-            .child(self.i18n.tf(
-                "ab.menu_footer",
-                &[("p", &pinned_count), ("n", &capacity)],
-            ));
+            .child(
+                self.i18n
+                    .tf("ab.menu_footer", &[("p", &pinned_count), ("n", &capacity)]),
+            );
 
         let card = div()
             .id("ab-menu")
@@ -3953,16 +4055,18 @@ impl AppView {
                 .font_weight(FontWeight(650.0))
                 .text_color(if active { v3::ink() } else { v3::ink_2() })
                 .when(active || focus_ring, |el| el.bg(v3::surface()))
-                .when(!active && !focus_ring, |el| el.hover(|s| s.bg(v3::surface_3())))
+                .when(!active && !focus_ring, |el| {
+                    el.hover(|s| s.bg(v3::surface_3()))
+                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     tab_handle.focus(window, cx);
                     this.set_tab(tab, cx);
                 }))
-                .child(
-                    action_icon(icon)
-                        .size(px(13.0))
-                        .text_color(if active { v3::ink() } else { v3::ink_3() }),
-                )
+                .child(action_icon(icon).size(px(13.0)).text_color(if active {
+                    v3::ink()
+                } else {
+                    v3::ink_3()
+                }))
                 .child(label)
                 .child(
                     div()
@@ -4006,7 +4110,12 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_notes(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_notes(
+        &mut self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let untitled = self.i18n.t("notes.untitled");
         let query = self.note_search_query.clone();
         let has_query = !query.trim().is_empty();
@@ -4274,9 +4383,8 @@ impl AppView {
                     | gpui::WindowBounds::Maximized(bounds)
                     | gpui::WindowBounds::Fullscreen(bounds) => bounds.size.width.as_f32(),
                 };
-                let text_width = (page_width - 24.0 - 22.0)
-                    - if thumbnail.is_some() { 64.0 } else { 0.0 }
-                    - 2.0;
+                let text_width =
+                    (page_width - 24.0 - 22.0) - if thumbnail.is_some() { 64.0 } else { 0.0 } - 2.0;
                 let summary = excerpt_to_two_lines(
                     &stripped_body,
                     &reading_font,
@@ -4290,8 +4398,7 @@ impl AppView {
                     .get(&id)
                     .cloned()
                     .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
-                let focus_ring =
-                    card_focus.is_focused(window) && window.last_input_was_keyboard();
+                let focus_ring = card_focus.is_focused(window) && window.last_input_was_keyboard();
 
                 let mut card = div()
                     .id(SharedString::from(format!("note-card-{id}")))
@@ -4311,15 +4418,13 @@ impl AppView {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_note_editor(id, window, cx);
                     }))
-                    .on_key_down(cx.listener(
-                        move |this, event: &KeyDownEvent, window, cx| {
-                            let key = event.keystroke.key.as_str();
-                            if matches!(key, "down" | "right" | "up" | "left" | "home" | "end") {
-                                cx.stop_propagation();
-                                this.move_note_card_focus(id, key, window, cx);
-                            }
-                        },
-                    ));
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if matches!(key, "down" | "right" | "up" | "left" | "home" | "end") {
+                            cx.stop_propagation();
+                            this.move_note_card_focus(id, key, window, cx);
+                        }
+                    }));
                 if sage {
                     card = card
                         .bg(if v3::is_dark() {
@@ -4365,24 +4470,19 @@ impl AppView {
                             .child("”"),
                     );
                 }
-                let mut text_col = div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(-3.0))
-                            .font_family(v3::serif_font())
-                            .text_size(px(if sage { 15.0 } else { 14.5 }))
-                            .line_height(px(if sage { 19.2 } else { 18.27 }))
-                            .font_weight(FontWeight(600.0))
-                            .text_color(v3::ink())
-                            .mb(px(2.0))
-                            .truncate()
-                            .child(title),
-                    );
+                let mut text_col = div().flex().flex_col().flex_1().min_w(px(0.0)).child(
+                    div()
+                        .relative()
+                        .top(px(-3.0))
+                        .font_family(v3::serif_font())
+                        .text_size(px(if sage { 15.0 } else { 14.5 }))
+                        .line_height(px(if sage { 19.2 } else { 18.27 }))
+                        .font_weight(FontWeight(600.0))
+                        .text_color(v3::ink())
+                        .mb(px(2.0))
+                        .truncate()
+                        .child(title),
+                );
                 if !summary.is_empty() {
                     text_col = text_col.child(
                         div()
@@ -4529,7 +4629,10 @@ impl AppView {
         let selected = self
             .selected_note_id
             .and_then(|id| self.notes.iter().find(|note| note.id == id).cloned());
-        let tag = selected.as_ref().map(v3::note_tag).unwrap_or(v3::Tag::Plain);
+        let tag = selected
+            .as_ref()
+            .map(v3::note_tag)
+            .unwrap_or(v3::Tag::Plain);
         let (tag_bg, tag_fg) = tag.colors();
         let tag_label = self.i18n.t(tag.label_key());
         let is_new = selected
@@ -4601,9 +4704,7 @@ impl AppView {
             .cursor_pointer()
             .text_color(v3::ink_2())
             .hover(|s| s.bg(v3::surface_2()).text_color(v3::ink()))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.close_note_editor(cx)
-            }))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_note_editor(cx)))
             .child(action_icon("back").size(px(16.0)));
         let actions = self.render_action_bar(ActionCtx::Editor, None, width, cx);
         let subhead = div()
@@ -4644,9 +4745,9 @@ impl AppView {
             .line_height(px(10.5))
             .font_weight(FontWeight(600.0))
             .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.cycle_selected_note_tag(cx)
-            }))
+            .on_click(
+                cx.listener(|this, _: &ClickEvent, _window, cx| this.cycle_selected_note_tag(cx)),
+            )
             .child(div().size(px(5.0)).rounded(px(999.0)).bg(tag_fg))
             .child(tag_label);
 
@@ -4724,29 +4825,30 @@ impl AppView {
             .child(toolbar_actions);
 
         let images = extract_markdown_images(&body_now);
-        let mut workspace = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .mt(px(12.0))
-            .min_w(px(0.0));
+        let mut workspace = div().flex().flex_col().w_full().mt(px(12.0)).min_w(px(0.0));
         match mode {
             NoteMode::Edit => {
                 workspace = workspace.child(
-                    div().w_full().min_h(px(240.0)).flex().flex_col().mt(px(-1.0)).child(
-                        Textarea::new(&self.editor)
-                            .appearance(false)
-                            .bordered(false)
-                            .with_size(Size::XSmall)
-                            .w(px(364.0))
-                            .ml(px(-4.0))
-                            .px(px(0.0))
-                            .py(px(0.0))
-                            .font_family(reading_font)
-                            .text_size(px(body_size))
-                            .line_height(px(body_lh))
-                            .text_color(v3::ink()),
-                    ),
+                    div()
+                        .w_full()
+                        .min_h(px(240.0))
+                        .flex()
+                        .flex_col()
+                        .mt(px(-1.0))
+                        .child(
+                            Textarea::new(&self.editor)
+                                .appearance(false)
+                                .bordered(false)
+                                .with_size(Size::XSmall)
+                                .w(px(364.0))
+                                .ml(px(-4.0))
+                                .px(px(0.0))
+                                .py(px(0.0))
+                                .font_family(reading_font)
+                                .text_size(px(body_size))
+                                .line_height(px(body_lh))
+                                .text_color(v3::ink()),
+                        ),
                 );
             }
             NoteMode::Preview => {
@@ -4880,7 +4982,10 @@ impl AppView {
             .line_height(px(14.25))
             .font_weight(FontWeight(600.0))
             .text_color(v3::ink_4())
-            .child(spaced_text(&self.i18n.t("editor.footnote").to_uppercase(), 0.95));
+            .child(spaced_text(
+                &self.i18n.t("editor.footnote").to_uppercase(),
+                0.95,
+            ));
 
         let scroll = div()
             .id("editor-scroll")
@@ -4975,7 +5080,8 @@ impl AppView {
                             return;
                         }
                         let r = size / 2.0 - 3.7;
-                        if let Some(path) = ring_arc(bounds.center(), r, 0.0, std::f32::consts::TAU) {
+                        if let Some(path) = ring_arc(bounds.center(), r, 0.0, std::f32::consts::TAU)
+                        {
                             window.paint_path(path, v3::surface_3());
                         }
                         if progress > 0.0 {
@@ -5011,7 +5117,8 @@ impl AppView {
             self.i18n.t("todos.progress.all_done")
         } else {
             let remaining_text = remaining.to_string();
-            self.i18n.tf("todos.progress.left", &[("n", &remaining_text)])
+            self.i18n
+                .tf("todos.progress.left", &[("n", &remaining_text)])
         };
         let progress_card = div()
             .flex()
@@ -5086,30 +5193,31 @@ impl AppView {
             );
 
         let has_input = !self.todo_input.read(cx).value().trim().is_empty();
-        let send_btn = div()
-            .id("todo-add-send")
-            .size(px(30.0))
-            .rounded(px(9.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .cursor_pointer()
-            .bg(if has_input {
-                v3::accent()
-            } else {
-                v3::surface_3()
-            })
-            .text_color(if has_input {
-                v3::accent_ink()
-            } else {
-                v3::ink_4()
-            })
-            .when(has_input, |el| el.shadow(v3::shadow_small()))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.add_todo_from_input(window, cx)
-            }))
-            .child(action_icon("arrow-up").size(px(15.0)));
+        let send_btn =
+            div()
+                .id("todo-add-send")
+                .size(px(30.0))
+                .rounded(px(9.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .bg(if has_input {
+                    v3::accent()
+                } else {
+                    v3::surface_3()
+                })
+                .text_color(if has_input {
+                    v3::accent_ink()
+                } else {
+                    v3::ink_4()
+                })
+                .when(has_input, |el| el.shadow(v3::shadow_small()))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.add_todo_from_input(window, cx)
+                }))
+                .child(action_icon("arrow-up").size(px(15.0)));
         let quick_add = div()
             .flex()
             .items_center()
@@ -5267,7 +5375,11 @@ impl AppView {
                             .child(count),
                     )
                     .when(is_done_group, |el| {
-                        el.child(action_icon("chevron").size(px(12.0)).text_color(v3::ink_3()))
+                        el.child(
+                            action_icon("chevron")
+                                .size(px(12.0))
+                                .text_color(v3::ink_3()),
+                        )
                     });
                 let mut list = div()
                     .flex()
@@ -5287,21 +5399,20 @@ impl AppView {
                 for (index, todo) in items.iter().enumerate() {
                     let todo_id = todo.id;
                     let completed = todo.completed;
-                    let now_urgent = v3::due_is_urgent(todo.due_at.as_deref(), &today) && !completed;
-                    let source_title = todo
-                        .source_note_id
-                        .and_then(|src_id| {
-                            self.notes
-                                .iter()
-                                .find(|note| note.id == src_id)
-                                .map(|note| {
-                                    if note.title.trim().is_empty() {
-                                        untitled.clone()
-                                    } else {
-                                        note.title.clone()
-                                    }
-                                })
-                        });
+                    let now_urgent =
+                        v3::due_is_urgent(todo.due_at.as_deref(), &today) && !completed;
+                    let source_title = todo.source_note_id.and_then(|src_id| {
+                        self.notes
+                            .iter()
+                            .find(|note| note.id == src_id)
+                            .map(|note| {
+                                if note.title.trim().is_empty() {
+                                    untitled.clone()
+                                } else {
+                                    note.title.clone()
+                                }
+                            })
+                    });
                     let source_id = todo.source_note_id;
                     let check_id = SharedString::from(format!("todo-check-{todo_id}"));
                     let check_box = div()
@@ -5329,7 +5440,9 @@ impl AppView {
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             this.toggle_todo(todo_id, !completed, cx)
                         }))
-                        .when(completed, |el| el.child(action_icon("check").size(px(12.0))));
+                        .when(completed, |el| {
+                            el.child(action_icon("check").size(px(12.0)))
+                        });
 
                     let title = div()
                         .font_family(v3::ui_font())
@@ -5341,7 +5454,12 @@ impl AppView {
                         .child(todo.title.clone());
 
                     let mut meta: Option<AnyElement> = None;
-                    let mut chips = div().flex().items_center().flex_wrap().gap(px(7.0)).mt(px(5.0));
+                    let mut chips = div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(7.0))
+                        .mt(px(5.0));
                     let mut has_meta = false;
                     if let Some(due) = todo.due_at.as_deref() {
                         let date = v3::due_date(due);
@@ -5423,12 +5541,7 @@ impl AppView {
                             .font_weight(FontWeight(600.0))
                             .text_color(v3::ink_2())
                             .child(action_icon("note").size(px(10.5)))
-                            .child(
-                                div()
-                                    .max_w(px(112.0))
-                                    .truncate()
-                                    .child(title_text),
-                            );
+                            .child(div().max_w(px(112.0)).truncate().child(title_text));
                         if let Some(src_id) = source_id {
                             chip = chip.cursor_pointer().on_click(cx.listener(
                                 move |this, _: &ClickEvent, window, cx| {
@@ -5441,12 +5554,7 @@ impl AppView {
                     if has_meta {
                         meta = Some(chips.into_any_element());
                     }
-                    let mut main_col = div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(title);
+                    let mut main_col = div().flex().flex_col().flex_1().min_w(px(0.0)).child(title);
                     if let Some(meta) = meta {
                         main_col = main_col.child(meta);
                     }
@@ -5675,8 +5783,20 @@ impl AppView {
                     .bg(line1)
             };
             let bar = bar
-                .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(dot_opacity))
-                .child(div().size(px(3.5)).rounded(px(999.0)).bg(dot).opacity(dot_opacity))
+                .child(
+                    div()
+                        .size(px(3.5))
+                        .rounded(px(999.0))
+                        .bg(dot)
+                        .opacity(dot_opacity),
+                )
+                .child(
+                    div()
+                        .size(px(3.5))
+                        .rounded(px(999.0))
+                        .bg(dot)
+                        .opacity(dot_opacity),
+                )
                 .child(div().flex_1())
                 .child(div().w(px(12.0)).h(px(3.0)).rounded(px(1.5)).bg(pill));
             let body = body
@@ -5710,7 +5830,8 @@ impl AppView {
                 let gradient_angle = v3::gpui_css_gradient_angle(135.0, preview_w, preview_h);
                 let edge_light = rgb(0xF4EFE5);
                 let edge_dark = rgb(0x191A18);
-                let top_dark_x = ((2.0 + (inner_w - inner_h) * 0.5) / preview_w).clamp(0.0, 1.0) * preview_w;
+                let top_dark_x =
+                    ((2.0 + (inner_w - inner_h) * 0.5) / preview_w).clamp(0.0, 1.0) * preview_w;
                 let bottom_dark_x =
                     ((1.0 + inner_w * 0.5 + inner_h * 0.5) / preview_w).clamp(0.0, 1.0) * preview_w;
                 let strip_x = 9.0;
@@ -5817,20 +5938,20 @@ impl AppView {
                 .rounded(px(13.0))
                 .bg(v3::surface())
                 .border(px(1.5))
-                .border_color(if active {
-                    v3::accent()
-                } else {
-                    v3::line()
-                })
+                .border_color(if active { v3::accent() } else { v3::line() })
                 .shadow(if active {
-                    vec![gpui::BoxShadow::new(px(0.), px(0.), v3::accent_soft().into())
-                        .blur_radius(px(0.))
-                        .spread_radius(px(3.))]
+                    vec![
+                        gpui::BoxShadow::new(px(0.), px(0.), v3::accent_soft().into())
+                            .blur_radius(px(0.))
+                            .spread_radius(px(3.)),
+                    ]
                 } else {
                     v3::shadow_small()
                 })
                 .cursor_pointer()
-                .when(!active, |el| el.hover(|s| s.border_color(v3::line_strong())))
+                .when(!active, |el| {
+                    el.hover(|s| s.border_color(v3::line_strong()))
+                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.set_theme(theme_key, cx)
                 }))
@@ -5847,11 +5968,11 @@ impl AppView {
                         .line_height(px(10.5))
                         .font_weight(FontWeight(650.0))
                         .text_color(if active { v3::ink() } else { v3::ink_2() })
-                        .child(
-                            action_icon(icon_name)
-                                .size(px(11.5))
-                                .text_color(if active { v3::ink() } else { v3::ink_2() }),
-                        )
+                        .child(action_icon(icon_name).size(px(11.5)).text_color(if active {
+                            v3::ink()
+                        } else {
+                            v3::ink_2()
+                        }))
                         .child(label),
                 );
             if active {
@@ -5914,7 +6035,9 @@ impl AppView {
                     .line_height(px(15.75))
                     .font_weight(FontWeight(650.0))
                     .text_color(if active { v3::ink() } else { v3::ink_2() })
-                    .when(active, |el| el.bg(v3::surface()).shadow(v3::shadow_raised()))
+                    .when(active, |el| {
+                        el.bg(v3::surface()).shadow(v3::shadow_raised())
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.set_locale(loc, window, cx)
                     }))
@@ -5971,7 +6094,9 @@ impl AppView {
                     .line_height(px(15.0))
                     .font_weight(FontWeight(650.0))
                     .text_color(if active { v3::ink() } else { v3::ink_2() })
-                    .when(active, |el| el.bg(v3::surface()).shadow(v3::shadow_raised()))
+                    .when(active, |el| {
+                        el.bg(v3::surface()).shadow(v3::shadow_raised())
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_font_family(family, cx)
                     }))
@@ -6245,11 +6370,15 @@ impl AppView {
             let target = !this.snap_enabled;
             this.set_snap_enabled(target, cx);
         });
-        let autostart_switch =
-            Self::v3_switch("switch-autostart", self.autostart_enabled, cx, |this, _w, cx| {
+        let autostart_switch = Self::v3_switch(
+            "switch-autostart",
+            self.autostart_enabled,
+            cx,
+            |this, _w, cx| {
                 let target = !this.autostart_enabled;
                 this.set_autostart(target, cx);
-            });
+            },
+        );
         let window_section = div()
             .flex()
             .flex_col()
@@ -6284,11 +6413,15 @@ impl AppView {
             ]));
 
         // --- 6. Developer ---
-        let debug_switch =
-            Self::v3_switch("switch-debug", self.debug_terminal_enabled, cx, |this, _w, cx| {
+        let debug_switch = Self::v3_switch(
+            "switch-debug",
+            self.debug_terminal_enabled,
+            cx,
+            |this, _w, cx| {
                 let target = !this.debug_terminal_enabled;
                 this.set_debug_terminal(target, cx);
-            });
+            },
+        );
         let dev_section = div()
             .flex()
             .flex_col()
@@ -6396,9 +6529,7 @@ impl AppView {
                     .font_weight(FontWeight(600.0))
                     .text_color(v3::ink_2())
                     .hover(|s| s.bg(v3::surface_2()).text_color(v3::ink()))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.run_backup(cx)
-                    }))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.run_backup(cx)))
                     .child(action_icon("tray").size(px(15.0)))
                     .child(self.i18n.t("settings.data.backup_now")),
             )
@@ -6420,9 +6551,7 @@ impl AppView {
                     .font_weight(FontWeight(600.0))
                     .text_color(v3::ink_2())
                     .hover(|s| s.bg(v3::surface_2()).text_color(v3::ink()))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.run_export(cx)
-                    }))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.run_export(cx)))
                     .child(action_icon("export").size(px(15.0)))
                     .child(self.i18n.t("settings.export")),
             )
@@ -6529,12 +6658,16 @@ impl AppView {
                 this.set_backup_schedule(target, daily, cx);
             },
         );
-        let daily_switch =
-            Self::v3_switch("switch-backup-daily", self.backup_daily, cx, |this, _w, cx| {
+        let daily_switch = Self::v3_switch(
+            "switch-backup-daily",
+            self.backup_daily,
+            cx,
+            |this, _w, cx| {
                 let target = !this.backup_daily;
                 let startup = this.backup_on_startup;
                 this.set_backup_schedule(startup, target, cx);
-            });
+            },
+        );
         let backup_section = div()
             .flex()
             .flex_col()
@@ -6637,12 +6770,13 @@ impl AppView {
             let snapped = ((raw - min) / step).round() * step + min;
             snapped.round() as u32
         };
-        let apply = move |this: &mut Self, value: u32, window: &mut Window, cx: &mut Context<Self>| {
-            match kind {
-                SliderKind::FontSize => this.set_font_size(value, window, cx),
-                SliderKind::Opacity => this.set_opacity_percent(value, cx),
-            }
-        };
+        let apply =
+            move |this: &mut Self, value: u32, window: &mut Window, cx: &mut Context<Self>| {
+                match kind {
+                    SliderKind::FontSize => this.set_font_size(value, window, cx),
+                    SliderKind::Opacity => this.set_opacity_percent(value, cx),
+                }
+            };
         div()
             .id(SharedString::from(format!("v3-slider-{}", kind.key())))
             .relative()
@@ -6660,15 +6794,17 @@ impl AppView {
                     }
                 }),
             )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                if event.dragging() {
-                    let bounds = this.action_bar_bounds.borrow().get(&move_key).copied();
-                    if let Some(bounds) = bounds {
-                        let v = make_value(event.position.x.as_f32(), bounds);
-                        apply(this, v, window, cx);
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    if event.dragging() {
+                        let bounds = this.action_bar_bounds.borrow().get(&move_key).copied();
+                        if let Some(bounds) = bounds {
+                            let v = make_value(event.position.x.as_f32(), bounds);
+                            apply(this, v, window, cx);
+                        }
                     }
-                }
-            }))
+                }),
+            )
             .child(probe)
             .child(
                 div()
@@ -6721,11 +6857,7 @@ impl AppView {
             .cursor_pointer()
             .bg(if on { v3::accent() } else { v3::surface_3() })
             .border_1()
-            .border_color(if on {
-                v3::accent()
-            } else {
-                v3::line_strong()
-            })
+            .border_color(if on { v3::accent() } else { v3::line_strong() })
             .child(
                 div()
                     .absolute()
@@ -6736,9 +6868,9 @@ impl AppView {
                     .bg(if on { v3::accent_ink() } else { v3::surface() })
                     .shadow(v3::shadow_switch_thumb()),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                on_click(this, window, cx)
-            }))
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| on_click(this, window, cx)),
+            )
             .into_any_element()
     }
 
@@ -6759,12 +6891,7 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn run_terminal_command(
-        &mut self,
-        command: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn run_terminal_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         let trimmed = command.trim();
         if trimmed.is_empty() {
             return;
@@ -6867,10 +6994,7 @@ impl AppView {
                 };
                 if let Some(locale) = locale {
                     self.set_locale(locale, window, cx);
-                    out(self.i18n.tf(
-                        "debug_terminal.lang",
-                        &[("v", locale.code())],
-                    ));
+                    out(self.i18n.tf("debug_terminal.lang", &[("v", locale.code())]));
                 } else {
                     out("usage: lang <zh|en>".to_string());
                 }
@@ -6904,10 +7028,9 @@ impl AppView {
                     self.opacity_slider.update(cx, |state, cx| {
                         state.set_value(applied as f32, window, cx);
                     });
-                    out(self.i18n.tf(
-                        "debug_terminal.opacity",
-                        &[("v", &applied.to_string())],
-                    ));
+                    out(self
+                        .i18n
+                        .tf("debug_terminal.opacity", &[("v", &applied.to_string())]));
                 } else {
                     out("usage: opacity <0-100>".to_string());
                 }
@@ -7010,9 +7133,7 @@ impl AppView {
                 }
             }
             _ => {
-                out(self
-                    .i18n
-                    .tf("debug_terminal.unknown", &[("cmd", trimmed)]));
+                out(self.i18n.tf("debug_terminal.unknown", &[("cmd", trimmed)]));
             }
         }
         self.report.write(self.report_path.as_deref());
@@ -7064,7 +7185,11 @@ impl AppView {
     }
 
     #[cfg(feature = "gpui-component-ui")]
-    fn render_debug_terminal(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_debug_terminal(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let title = self.i18n.t("debug_terminal.title");
         let empty = self.i18n.t("debug_terminal.empty");
         let clear_label = self.i18n.t("debug_terminal.clear");
@@ -7097,12 +7222,7 @@ impl AppView {
             );
         }
         for line in lines {
-            log_col = log_col.child(
-                div()
-                    .min_w(px(0.))
-                    .line_height(rems(1.35))
-                    .child(line),
-            );
+            log_col = log_col.child(div().min_w(px(0.)).line_height(rems(1.35)).child(line));
         }
 
         let chip_text = term_muted;
@@ -7238,20 +7358,16 @@ impl AppView {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .occlude()
-            .cursor(cursor)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if event.click_count >= 2 {
-                        this.reset_window_bounds(window, cx);
-                    } else {
-                        this.begin_window_resize(edge, label, window, cx);
-                    }
-                }),
-            )
+        div().id(id).occlude().cursor(cursor).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if event.click_count >= 2 {
+                    this.reset_window_bounds(window, cx);
+                } else {
+                    this.begin_window_resize(edge, label, window, cx);
+                }
+            }),
+        )
     }
 
     #[cfg(feature = "gpui-component-ui")]
@@ -7408,12 +7524,7 @@ impl AppView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted_foreground)
-                    .child(hint),
-            )
+            .child(div().text_xs().text_color(muted_foreground).child(hint))
             .child(Input::new(&self.image_path_input).w_full())
             .child(Input::new(&self.image_alt_input).w_full());
         if let Some(err) = self.image_error.clone() {
@@ -7944,8 +8055,8 @@ fn apply_component_font_size(_font_size: u32, _cx: &mut gpui::App) {}
 
 fn normalize_opacity(value: u32) -> u32 {
     let clamped = value.clamp(MIN_OPACITY_PERCENT, 100);
-    let snapped = ((clamped + OPACITY_STEP_PERCENT / 2) / OPACITY_STEP_PERCENT)
-        * OPACITY_STEP_PERCENT;
+    let snapped =
+        ((clamped + OPACITY_STEP_PERCENT / 2) / OPACITY_STEP_PERCENT) * OPACITY_STEP_PERCENT;
     snapped.clamp(MIN_OPACITY_PERCENT, 100)
 }
 
@@ -7982,7 +8093,8 @@ fn parse_font_size_setting(raw: Option<&str>) -> u32 {
 
 fn parse_bool_setting(raw: Option<&str>) -> bool {
     matches!(
-        raw.map(|value| value.trim().to_ascii_lowercase()).as_deref(),
+        raw.map(|value| value.trim().to_ascii_lowercase())
+            .as_deref(),
         Some("1" | "true" | "on" | "yes")
     )
 }
@@ -8049,7 +8161,13 @@ fn v3_group_label(text: String) -> AnyElement {
         .h(px(15.0))
         .mx(px(3.0))
         .mb(px(7.0))
-        .child(div().size(px(4.0)).rounded(px(999.0)).bg(v3::accent()).opacity(0.8))
+        .child(
+            div()
+                .size(px(4.0))
+                .rounded(px(999.0))
+                .bg(v3::accent())
+                .opacity(0.8),
+        )
         .child(
             div()
                 .text_size(px(10.0))
@@ -8098,19 +8216,14 @@ fn v3_set_row(
     if divider {
         row = row.border_t_1().border_color(v3::line());
     }
-    let mut text_col = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.0))
-        .child(
-            div()
-                .text_size(px(12.5))
-                .line_height(px(16.875))
-                .font_weight(FontWeight(650.0))
-                .text_color(v3::ink())
-                .child(title),
-        );
+    let mut text_col = div().flex().flex_col().flex_1().min_w(px(0.0)).child(
+        div()
+            .text_size(px(12.5))
+            .line_height(px(16.875))
+            .font_weight(FontWeight(650.0))
+            .text_color(v3::ink())
+            .child(title),
+    );
     if !desc.is_empty() {
         text_col = text_col.child(
             div()
@@ -8192,7 +8305,10 @@ fn extract_markdown_images(body: &str) -> Vec<(String, String)> {
                 if let Some(rel_close) = body[alt_end + 2..].find(')') {
                     let src_start = alt_end + 2;
                     let src_end = src_start + rel_close;
-                    images.push((body[alt_start..alt_end].to_string(), body[src_start..src_end].to_string()));
+                    images.push((
+                        body[alt_start..alt_end].to_string(),
+                        body[src_start..src_end].to_string(),
+                    ));
                     i = src_end + 1;
                     continue;
                 }
@@ -8230,10 +8346,7 @@ fn markdown_format(kind: &str, text: &str, selection: Range<usize>) -> (String, 
     match kind {
         "heading" | "list" | "task" | "quote" => {
             let line_start = text[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
-            let line_end = text[start..]
-                .find('\n')
-                .map(|i| start + i)
-                .unwrap_or(len);
+            let line_end = text[start..].find('\n').map(|i| start + i).unwrap_or(len);
             let line = &text[line_start..line_end];
             let indent_len = line.len() - line.trim_start().len();
             let (indent, rest) = line.split_at(indent_len);
@@ -8255,9 +8368,8 @@ fn markdown_format(kind: &str, text: &str, selection: Range<usize>) -> (String, 
                         && !stripped.starts_with('[')
                     {
                         (stripped.to_string(), -2)
-                    } else if let Some(stripped) = rest
-                        .strip_prefix("* ")
-                        .or_else(|| rest.strip_prefix("+ "))
+                    } else if let Some(stripped) =
+                        rest.strip_prefix("* ").or_else(|| rest.strip_prefix("+ "))
                     {
                         (format!("- {stripped}"), 0)
                     } else {
@@ -8339,8 +8451,7 @@ fn markdown_format(kind: &str, text: &str, selection: Range<usize>) -> (String, 
                     out.push_str(open);
                     out.push_str(selected);
                     out.push_str(close);
-                    new_selection =
-                        (start + open.len())..(start + open.len() + selected.len());
+                    new_selection = (start + open.len())..(start + open.len() + selected.len());
                 }
             }
             out.push_str(&text[end..]);
@@ -8372,7 +8483,10 @@ fn parse_iso_ms(raw: &str) -> Option<u64> {
     let minute: i64 = raw.get(14..16)?.parse().ok()?;
     let second: i64 = raw.get(17..19)?.parse().ok()?;
     let millis: u64 = if raw.as_bytes().get(19) == Some(&b'.') {
-        let digits: String = raw[20..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        let digits: String = raw[20..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
         let mut ms: String = digits.chars().take(3).collect();
         while ms.len() < 3 {
             ms.push('0');
@@ -8605,15 +8719,17 @@ mod tests {
 
         let defaults = normalize_pinned_actions(None);
         assert_eq!(defaults["header"], vec!["pin", "settings", "minimize"]);
-        assert_eq!(defaults["main"], vec!["new-note", "new-todo", "quick", "search"]);
+        assert_eq!(
+            defaults["main"],
+            vec!["new-note", "new-todo", "quick", "search"]
+        );
         assert_eq!(defaults["editor"], vec!["edit", "preview", "delete"]);
         assert_eq!(defaults["editorFormat"], vec!["bold", "list", "image"]);
         assert_eq!(defaults["todo"], vec!["copy", "delete"]);
         assert_eq!(defaults["settings"], vec!["appearance", "shortcut", "data"]);
 
-        let custom = normalize_pinned_actions(Some(
-            r#"{"header":["quick","bogus","quick"],"main":[]}"#,
-        ));
+        let custom =
+            normalize_pinned_actions(Some(r#"{"header":["quick","bogus","quick"],"main":[]}"#));
         assert_eq!(custom["header"], vec!["quick"]);
         assert!(custom["main"].is_empty());
         assert_eq!(custom["settings"], defaults["settings"]);
@@ -8663,7 +8779,10 @@ mod tests {
         let i18n = I18n::new(Locale::ZhCn);
         let base = parse_iso_ms("2026-12-18T00:00:00Z").expect("iso timestamp");
         assert_eq!(parse_iso_ms("2026-12-18T00:00:00.250Z"), Some(base + 250));
-        assert_eq!(relative_time_label(&i18n, "2026-12-18T00:00:00Z", base + 20_000), "刚刚");
+        assert_eq!(
+            relative_time_label(&i18n, "2026-12-18T00:00:00Z", base + 20_000),
+            "刚刚"
+        );
         assert_eq!(
             relative_time_label(&i18n, "2026-12-18T00:00:00Z", base + 5 * 60_000),
             "5 分钟前"
@@ -8697,6 +8816,9 @@ mod tests {
         assert!(!note_matches_query(&note, "missing"));
         assert_eq!(count_markdown_images(&note.body), 1);
         assert_eq!(count_markdown_tasks(&note.body), 2);
-        assert_eq!(first_image_path(&note.body, std::path::Path::new("/nonexistent")), None);
+        assert_eq!(
+            first_image_path(&note.body, std::path::Path::new("/nonexistent")),
+            None
+        );
     }
 }
