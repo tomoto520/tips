@@ -2,7 +2,7 @@
 
 Tips 是一个基于 **Rust + GPUI 0.3.0 + gpui-component** 的轻量跨平台桌面笔记应用：无边框置顶小窗、笔记与 Markdown 预览、待办、图片插入、中英文切换、系统托盘、全局快捷键、SQLite 持久化、备份/恢复与自启动。
 
-- 版本：0.1.0（MVP）
+- 版本：0.1.0（`Cargo.toml` 当前版本；下一次发布 v0.1.2 的准备清单见 [docs/RELEASE-v0.1.2-CHECKLIST.md](docs/RELEASE-v0.1.2-CHECKLIST.md)）
 - 许可证：Apache-2.0
 - 支持平台：Linux (X11，Wayland 部分可用)、Windows、macOS
 
@@ -10,7 +10,7 @@ Tips 是一个基于 **Rust + GPUI 0.3.0 + gpui-component** 的轻量跨平台�
 
 - **笔记**：卡片列表、标题/正文编辑、防抖自动保存、删除、Markdown 预览、插入图片（系统文件选择器，失败时回退路径输入，图片复制到数据目录 `images/`）。
 - **待办**：新建、勾选完成、删除、完成计数。
-- **持久化**：SQLite（schema v3，WAL/FTS5），启动恢复笔记、待办、语言、主题、快捷键与备份设置。
+- **持久化**：SQLite（schema v4，WAL/FTS5），启动恢复笔记、待办、语言、主题、快捷键与备份设置。
 - **外观与语言**：浅色/深色主题、简体中文/English，托盘菜单随语言动态刷新。
 - **系统集成**：无边框置顶、屏幕/窗口边缘吸附、全局快捷键（Linux X11）、系统托盘菜单、单实例（重复启动唤醒已有窗口）、开机自启动（Linux XDG / Windows Run 键 / macOS LaunchAgents）。
 - **数据安全**：手动/启动时/每日备份、Markdown 导出、`--restore` 校验 schema 后恢复（恢复前自动备份当前库）、删除笔记清理孤儿图片。
@@ -145,8 +145,22 @@ sudo apt-get install gcc-mingw-w64-x86-64
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
+## Linux 验收脚本（schema v4 / v3 布局）
+
+需要 X display（1364x1024、xfwm4）、`xdotool`、`wmctrl`、`scrot`、`xclip`、`python3` 等环境：
+
+```bash
+DISPLAY=:99 scripts/verify-linux.sh            # M0 回归：窗口/吸附/热键/单实例/托盘/SQLite schema v4/i18n
+DISPLAY=:99 scripts/verify-mvp-linux.sh        # MVP：笔记/待办/设置/图片/热键/恢复/备份/HiDPI
+DISPLAY=:99 scripts/verify-ui-audit-linux.sh   # UI 交互审计：v3 布局、动作栏/菜单/搜索/格式/恢复/最小化
+```
+
+三套脚本均已按当前 schema v4 与 v3 布局（笔记/待办 tab + 顶栏设置入口、子页与动作栏菜单/开关/滑杆）校准；
+[docs/RELEASE-v0.1.2-CHECKLIST.md](docs/RELEASE-v0.1.2-CHECKLIST.md) 记录当前 Linux 实测结果与仍未通过的交互项。
+
 ## 文档
 
+- [docs/RELEASE-v0.1.2-CHECKLIST.md](docs/RELEASE-v0.1.2-CHECKLIST.md)：v0.1.2 发布准备清单（未打 tag / 未发布）
 - [docs/RELEASE.md](docs/RELEASE.md)：发布流程、三平台产物说明、未签名与未验证项
 - [docs/MVP-VERIFICATION.md](docs/MVP-VERIFICATION.md)：MVP 实现与 Linux 实测结果
 - [docs/MVP-GAPS.md](docs/MVP-GAPS.md)：缺口清单、缺失环境与验证步骤
