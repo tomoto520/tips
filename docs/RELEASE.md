@@ -12,8 +12,9 @@
 
 ## 1. 发布产物（v0.1.2）
 
-三平台产物由 `.github/workflows/release.yml` 在 tag `v0.1.2` 上构建，由 `release` job 上传到 GitHub Release。
-实际资产名、SHA-256、大小与 Release URL 见 `docs/RELEASE-v0.1.2-CHECKLIST.md` 第 7 节与 GitHub Release 页面。
+三平台产物由 `.github/workflows/release.yml` 在 tag `v0.1.2` 上构建，由 `release` job 上传到 GitHub Release：
+https://github.com/tomoto520/tips/releases/tag/v0.1.2 。实际资产名、SHA-256 与大小见
+`docs/RELEASE-v0.1.2-CHECKLIST.md` 第 7 节与 GitHub Release 页面。
 
 ### 1.1 Linux 产物
 

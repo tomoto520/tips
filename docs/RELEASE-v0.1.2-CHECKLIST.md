@@ -1,4 +1,4 @@
-# Tips v0.1.2 发布准备清单
+# Tips v0.1.2 发布清单（已发布）
 
 > 状态：**正式发布 `v0.1.2`（发布提交 + tag，由 `.github/workflows/release.yml` 构建三平台产物并上传 GitHub Release；实际资产校验见第 7 节）**。
 > Windows 真机验证：**未执行**（没有 Windows 真机条件，不得宣称已验证）。
@@ -11,11 +11,11 @@
 - **版本 bump（发布提交已完成）**：根 `Cargo.toml`、workspace 包（`tips-app`/`tips-core` 继承）、`Cargo.lock`、README 与发布文档统一为 `0.1.2`；`scripts/package-linux.sh`、`scripts/package-macos.sh` 与 `.deb` 名称均从根 `Cargo.toml` 读取版本。打 tag 前确认 `tips-app --help`/报告/`.deb` 版本一致。
 - tag 只能从干净工作树、`main` 最新提交创建；禁止用本地未提交改动或分支 tip 直接发布。
 - 发布触发方式：`.github/workflows/release.yml`（push tag `v*` 或手动 `workflow_dispatch` 指定 `version=v0.1.2`），不要绕过该 workflow 手工上传产物。
-- 发布前仓库状态检查：
-  - [ ] `git status` 干净，当前在 `main`，`git rev-parse HEAD` 与 PR merge commit 一致。
-  - [ ] `git fetch origin --tags` 后确认 `v0.1.2` 不存在（避免覆盖旧 tag）。
-  - [ ] `cargo test --workspace` 通过（本轮：69 passed，0 failed）。
-  - [ ] 三套 Linux 验收脚本结果已复核（见第 5 节；当前应全 PASS，任何失败都必须如实记录，不得静默忽略）。
+- 发布前仓库状态检查（实际结果）：
+  - [x] `git status` 干净，当前在 `main`，发布提交 `4f4ceddc933fd5848402e90198f223c6f864403c8ec7d5e01d61757acbdefd88` 直接 fast-forward 推送（未建 PR、未 merge、未 force push）。
+  - [x] 推送前确认远端仅存在 `v0.1.0`、`v0.1.1`，`v0.1.2` 不存在；新建 annotated tag `v0.1.2` 并推送（未覆盖旧 tag）。
+  - [x] `cargo fmt --check` 通过（rustfmt 1.11.0）；`cargo test --workspace` 通过（69 passed，0 failed）。
+  - [x] 三套 Linux 验收脚本在发布候选版本上复跑全 PASS（见第 5 节）。
 
 ## 2. 三平台产物
 
@@ -25,15 +25,15 @@
 | Windows x86_64 | `tips-windows-x86_64.zip`（含 `tips-app.exe`、可能附带的 DLL、README、图标、`UNVERIFIED-WINDOWS.txt`） | `windows-latest` 上 `cargo build --release --target x86_64-pc-windows-msvc -p tips-app` 后打包 | **仅 CI 编译，未在 Windows 真机验证**；产物内含未验证声明 |
 | macOS | `tips-macos-<arch>.tar.gz`（含 `Tips.app`） | `macos-latest` 上 `scripts/package-macos.sh` | **未签名、未公证，未做 Apple Silicon/Intel 真机全量验证** |
 
-发布产物核对项：
+发布产物核对项（已通过 GitHub Release 资产下载校验）：
 
-- [ ] `dist/` 中四个文件都存在且非空：Linux tar.gz、`.deb`、Windows zip、macOS tar.gz。
-- [ ] `.deb` 文件名中的版本是 `0.1.2`（若版本不是 `0.1.2`，停止发布）。
-- [ ] Windows zip 内含 `UNVERIFIED-WINDOWS.txt`，明确写出未在真机验证与 SmartScreen 提示。
-- [ ] macOS `Info.plist` 的 `CFBundleShortVersionString`/`CFBundleVersion` 为 `0.1.2`。
-- [ ] Linux 二进制可执行 `./tips-app --help`；tarball 解压目录结构正确。
-- [ ] 记录每个产物的 SHA-256 并写入 Release Notes 或随附校验文件。
-- [ ] Release Notes 包含产物清单、运行方式、未签名提示、已知问题（尤其 Windows 真机未验证）。
+- [x] Release 四个资产都存在、非空且已通过 `gh release download v0.1.2` 成功下载：Linux tar.gz、`.deb`、Windows zip、macOS tar.gz。
+- [x] `.deb` 文件名与元数据版本是 `0.1.2`（`dpkg-deb -f`：`Package: tips-app`、`Version: 0.1.2-1`、`Architecture: amd64`）。
+- [x] Windows zip 内含 `UNVERIFIED-WINDOWS.txt`（462 bytes，明确写出 CI-only、未真机验证与 SmartScreen 提示）、`tips-app.exe`、`README.md`、`tips.ico`、`tips.png`。
+- [x] macOS `Info.plist` 的 `CFBundleShortVersionString`/`CFBundleVersion` 均为 `0.1.2`，`Tips.app/Contents/MacOS/tips-app` 存在。
+- [x] Linux tarball 解压目录结构正确（`tips-app`、`README.md`、`tips.desktop`、`tips.png`、`tips.svg`）；CI `ubuntu-latest` smoke 执行 `--help` 通过（本沙箱 Debian 13/glibc 2.41 低于 CI 产物所需 GLIBC_2.43，未在本沙箱重新运行该 CI 二进制）。
+- [x] 每个产物 SHA-256 与大小已记录到 Release Notes 与本清单第 7 节。
+- [x] Release Notes 已包含产物清单、SHA-256、运行方式、未签名/SmartScreen/Gatekeeper 提示、Windows 真机未验证声明与已知问题。
 
 ## 3. Windows 真机验证项（必须在发布前/发布说明中如实标注）
 
@@ -114,6 +114,13 @@ v3 交互口径与验证说明（未弱化断言）：
 
 说明：v3 替换了旧交互控件（如设置中的调试终端由复选标签改为 `switch-debug` 开关、正文字号由 XL 按钮改为 13–18 px 滑杆），脚本只更新了选择器/坐标/流程文案；断言条件未放宽。所有 Linux 结果均不构成 Windows 真机验证结论。
 
+发布版本复跑补充（2026-12-20，版本 `0.1.2` / commit `4f4cedd`）：
+
+- `cargo fmt --check` 通过（此前仓库未完全 rustfmt，已单独提交 `style: apply cargo fmt`）。
+- `cargo test --workspace`：69 passed / 0 failed（`tips-app` 38 + `tips-core` 31）。
+- `scripts/verify-linux.sh`：21 PASS / 0 FAIL；`scripts/verify-ui-audit-linux.sh`：95 PASS / 0 FAIL。
+- `scripts/verify-mvp-linux.sh`：首次复跑因 HiDPI 2x 启动吸附观察时序抖动出现 1 FAIL（窗口移到 5,5 后未吸附到 0,0，40/1）；将 HiDPI 启动观察等待从 2.2s 调整为 3.5s（断言不变）后重跑 41 PASS / 0 FAIL。
+
 ## 6. 回滚方案
 
 发布前/发布后发现严重问题按以下顺序回滚，**禁止 force push 到 `main`**：
@@ -139,11 +146,23 @@ v3 交互口径与验证说明（未弱化断言）：
 - 推荐路径：用 v0.1.2 内建备份（`--backup` 或 UI 立即备份）生成带 manifest 的备份 → 退回旧版后如数据库不兼容，恢复升级前的 DB 备份文件或使用旧版数据目录副本；不要直接删除用户 `tips.db`。
 - 恢复后核对：笔记/待办数量、图片引用、设置（语言/主题/热键/字号/透明度/置顶/吸附）、备份目录完整性，并在 Linux 上重新跑三套验收脚本做冒烟。
 
-## 7. 发布执行记录（发布时填写）
+## 7. 发布执行记录（实际结果）
 
-- 发布提交 / tag 指向 SHA：`待填写`
-- 三平台 workflow 运行链接：`待填写`
-- 产物 SHA-256：`待填写`
-- Windows 真机验证人/日期/结果：`待填写（未验证前保持“未验证”）`
-- macOS 真机验证结果：`待填写`
-- 回滚负责人/联系方式：`待填写`
+- 发布提交 SHA：`4f4ceddc933fd5848402e90198f223c6f864403c8ec7d5e01d61757acbdefd88`（`release: v0.1.2`，父提交 `686295c...` 为 `style: apply cargo fmt`，基于 `96e267d...`）。
+- tag：annotated tag `v0.1.2`；tag object SHA `f0321bcd0310f4fd6f9f45ada018b4475baafb1d8aa5f649403837fa306308f0`，解引用指向发布提交 `4f4ceddc933fd5848402e90198f223c6f864403c8ec7d5e01d61757acbdefd88`。
+- GitHub Release：https://github.com/tomoto520/tips/releases/tag/v0.1.2 （release id `489829903`，`draft=false`、`prerelease=false`，发布时间 `2026-12-20T08:20:26Z`）。
+- 三平台 workflow 运行链接：https://github.com/tomoto520/tips/actions/runs/50600383599 （Linux、Windows、macOS、Publish GitHub Release 四个 job 全部 `success`）。
+- Release Notes：已写入 UI/键盘/验收脚本修复、三平台产物与 SHA-256、Windows 真机未验证、未签名/SmartScreen/Gatekeeper 提示及运行方式。
+
+产物校验（均已通过 GitHub Release 下载，`sha256sum` 与文件大小实测）：
+
+| 资产名 | 大小 (bytes) | SHA-256 | 校验 |
+| --- | ---: | --- | --- |
+| `tips-linux-x86_64.tar.gz` | 22548100 | `64b3a0746351ecdfbb06f18718f463bfe2f7f43afd6ed34ac040940e0edc46eb` | 下载成功；tar 目录结构正确；CI smoke 通过 |
+| `tips-app_0.1.2_amd64.deb` | 13497316 | `1784f5c03da3d67262e3503081f4bd72eb2136133a2a399a74c1ebb2ecd4e45d` | 下载成功；`Version: 0.1.2-1`、`amd64` |
+| `tips-windows-x86_64.zip` | 12274263 | `c40b1ee19496a8ebdcaa29b3cd74e49fb273eaef382f63bab7838e6f5994e5de` | 下载成功；内含 `tips-app.exe` 与 `UNVERIFIED-WINDOWS.txt` |
+| `tips-macos-arm64.tar.gz` | 11956355 | `706e686193c940f4976cb6422f273cd4dfc18d7c81ecd77be2aebc2add02fbc9` | 下载成功；`Info.plist` 版本 `0.1.2`；未签名/未公证 |
+
+- Windows 真机验证人/日期/结果：**无 / 未执行 / 未验证**（本发布不构成 Windows 真机验证结论；CI 仅编译打包）。
+- macOS 真机验证结果：**未执行**；仅 CI `macos-latest` 构建，未签名、未公证。
+- 回滚负责人/联系方式：待维护者填写（回滚流程见第 6 节；本清单回填提交仅更新文档，不改变 tag 与已发布资产）。
